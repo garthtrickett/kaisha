@@ -1,7 +1,7 @@
 import type { Snapshot, SupportHome, SupportMessage, SupportThread } from "@kaisha/protocol";
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { setup } from "./helpers";
+import { noTools, setup } from "./helpers";
 
 async function world(opts: Parameters<typeof setup>[0] = {}) {
   const t = setup(opts);
@@ -86,6 +86,7 @@ describe("support", () => {
   it("gives the team a transcript, and the customer only the recording", async () => {
     const { app, a, call, cleo, thread, frames } = await world({
       media: {
+        ...noTools,
         probe: async () => ({ streams: [{ codec_type: "audio", codec_name: "mp3" }], format: {} }),
         convert: async () => {},
         transcribe: async () => "It rings twice",

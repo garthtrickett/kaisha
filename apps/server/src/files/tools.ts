@@ -13,15 +13,23 @@ export interface MediaTools {
   convert(path: string, to: string, args: readonly string[]): Promise<void>;
   /** What the speech model heard, as it wrote it. */
   transcribe(path: string): Promise<string>;
+  /** A picture as a JPEG small enough for a model to look at. */
+  shrink(path: string): Promise<Buffer>;
 }
 
 const run = promisify(execFile);
 const PROBE_S = 60;
 const CONVERT_S = 30 * 60;
 const TRANSCRIBE_S = 60 * 60;
+const SHRINK_S = 30;
+
+/** Models see no more detail than this. What's see-through turns white, or black writing would vanish. */
+const SHRUNK =
+  "[0:v:0]scale=w='min(1568,iw)':h='min(1568,ih)':force_original_aspect_ratio=decrease,format=rgba,split[picture][copy];" +
+  "[copy]drawbox=c=white:t=fill:replace=1[white];[white][picture]overlay,format=yuvj420p";
 
 export function dockerMedia(image: string): MediaTools {
-  const sealed = async (seconds: number, mounts: readonly string[], command: readonly string[]): Promise<string> => {
+  const sealed = async (seconds: number, mounts: readonly string[], command: readonly string[]): Promise<Buffer> => {
     const { stdout } = await run(
       "docker",
       [
@@ -32,7 +40,7 @@ export function dockerMedia(image: string): MediaTools {
         ...mounts.flatMap((m) => ["--mount", m]),
         ...[image, "timeout", String(seconds), ...command],
       ],
-      { maxBuffer: 8 * 1024 * 1024 },
+      { maxBuffer: 8 * 1024 * 1024, encoding: "buffer" },
     );
     return stdout;
   };
@@ -40,15 +48,19 @@ export function dockerMedia(image: string): MediaTools {
 
   return {
     probe: async (path) =>
-      Probe.parse(JSON.parse(await sealed(PROBE_S, [input(path)], ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", "/in"]))),
+      Probe.parse(JSON.parse((await sealed(PROBE_S, [input(path)], ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", "/in"])).toString())),
     convert: async (path, to, args) => {
       const mounts = [input(path), `type=bind,src=${dirname(to)},dst=/out`];
       await sealed(CONVERT_S, mounts, ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", "/in", ...args, `/out/${basename(to)}`]);
     },
-    transcribe: (path) => {
+    transcribe: async (path) => {
       const listen = "ffmpeg -v error -nostdin -i /in -map 0:a:0 -ar 16000 -ac 1 -f wav /tmp/a.wav";
       const write = "whisper-cli -m /model.bin -f /tmp/a.wav -l en -t 4 --no-prints --no-timestamps --suppress-nst";
-      return sealed(TRANSCRIBE_S, [input(path)], ["sh", "-c", `${listen} && ${write}`]);
+      return (await sealed(TRANSCRIBE_S, [input(path)], ["sh", "-c", `${listen} && ${write}`])).toString();
+    },
+    shrink: (path) => {
+      const jpeg = ["-frames:v", "1", "-filter_complex", SHRUNK, "-q:v", "3", "-map_metadata", "-1", "-f", "mjpeg", "pipe:1"];
+      return sealed(SHRINK_S, [input(path)], ["ffmpeg", "-v", "error", "-nostdin", "-i", "/in", ...jpeg]);
     },
   };
 }

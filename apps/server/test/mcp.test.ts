@@ -1,9 +1,9 @@
 import type { AgentAccess, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
-import { setup } from "./helpers";
+import { noTools, setup } from "./helpers";
 
 async function world(access?: AgentAccess) {
-  const t = setup();
+  const t = setup({ media: noTools });
   const alice = await t.login("alice");
   const { key } = await (await t.call(alice, "/api/agents", { name: "helper", access })).json();
   const post = (body: unknown, headers: Record<string, string> = { authorization: `Bearer ${key}` }) =>
@@ -106,6 +106,25 @@ describe("MCP", () => {
     expect(mail).toHaveLength(emailed);
     expect(await use("read_request", { request: "nope" })).toMatch(/^ERROR: There's no customer request nope/);
     expect(JSON.stringify(await rpc("tools/list", {}))).toContain("draft_reply");
+  });
+
+  it("looks at pictures, but not at those it may not see", async () => {
+    const { use, rpc, app, call, alice, login, channel, snapshot } = await world();
+    const bob = await login("bob");
+    const bobId = (await snapshot()).users.find((u) => u.name === "bob")!.id;
+    const { channel: dm } = await (await call(alice, "/api/dms", { userId: bobId })).json();
+    const share = async (channelId: string) => {
+      const headers = { cookie: bob, "content-type": "image/png" };
+      const { attachment } = await (await app.request("/api/files?name=screen.png", { method: "POST", headers, body: "x" })).json();
+      await call(bob, `/api/channels/${channelId}/messages`, { body: "Look", clientId: channelId, attachmentIds: [attachment.id] });
+      return attachment.id as string;
+    };
+    const [open, secret] = [await share(channel), await share(dm.id)];
+    expect(await use("read_messages", { conversation: "#general" })).toContain(`bob: Look [picture: screen.png, file ${open}]`);
+    expect((await rpc("tools/call", { name: "view_picture", arguments: { file: open } })).content).toEqual([
+      { type: "image", data: Buffer.from("small").toString("base64"), mimeType: "image/jpeg" },
+    ]);
+    expect(await use("view_picture", { file: secret })).toBe("ERROR: File not found");
   });
 
   it("shows no sign of customers without access to them", async () => {

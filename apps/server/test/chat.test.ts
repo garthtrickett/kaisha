@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { changeProblem, clampLimit, ftsQuery, notificationFor, notifyTargets, replyProblem, toPage } from "../src/chat/rules";
 import { mediaWork, type MediaTools } from "../src/files";
 import { cleanTranscript, conversionFor, isWorthTranscribing, type Probe } from "../src/files/rules";
-import { setup } from "./helpers";
+import { noTools, setup } from "./helpers";
 
 const msg = (over: Partial<Message> = {}): Message => ({
   id: "m",
@@ -348,6 +348,7 @@ describe("files", () => {
     const waiting: (() => void)[] = [];
     const asked: string[] = [];
     const media: MediaTools = {
+      ...noTools,
       probe: async () => {
         await new Promise<void>((resolve) => waiting.push(resolve));
         if (streams === "broken") throw new Error("Invalid data");
@@ -405,6 +406,27 @@ describe("files", () => {
     await go();
     await new Promise((r) => setTimeout(r, 20));
     expect(readdirSync(filesDir)).toEqual([]);
+  });
+
+  it("shrinks pictures for models, one at a time, for those who may see them", async () => {
+    let busy = 0;
+    const shrink = async (path: string) => {
+      expect(++busy).toBe(1);
+      await new Promise((r) => setTimeout(r, 5));
+      busy--;
+      const content = readFileSync(path, "utf8");
+      if (content === "damaged") throw new Error("Invalid data");
+      return Buffer.from(`small ${content}`);
+    };
+    const { app, call, a, b, eve, dm } = await trio({ media: { ...noTools, shrink } });
+    const add = async (content: string, type: string) => (await (await upload(app, a, content, type, "a file")).json()).attachment.id as string;
+    const ids = [await add("one", "image/png"), await add("damaged", "image/webp"), await add("two", "image/jpeg"), await add("<svg/>", "image/svg+xml")];
+    await call(a, `/api/channels/${dm}/messages`, { body: "", clientId: "p", attachmentIds: ids });
+    const seen = await Promise.all(ids.map(async (id) => await call(b, `/api/files/${id}/picture`)));
+    expect(seen.map((r) => r.status)).toEqual([200, 422, 200, 400]);
+    expect(seen[0]!.headers.get("content-type")).toBe("image/jpeg");
+    expect(await seen[2]!.text()).toBe("small two");
+    expect((await call(eve, `/api/files/${ids[0]}/picture`)).status).toBe(404);
   });
 
   it("finishes after a restart what it was converting", async () => {

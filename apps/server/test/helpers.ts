@@ -19,6 +19,14 @@ export function tempDir(): string {
   return dir;
 }
 
+/** For tests that aren't about converting anything. */
+export const noTools: MediaTools = {
+  probe: async () => ({ streams: [], format: {} }),
+  convert: async () => {},
+  transcribe: async () => "",
+  shrink: async () => Buffer.from("small"),
+};
+
 export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);

@@ -130,6 +130,8 @@ the transcript, which is what agents read and search finds (`describeFile`, `wor
 - Converting replaces the original, and drops where it was filmed.
 - Customers send files too, and see the ones on our replies. Never a transcript, nor a file on
   a note. The team can delete one for good, as it may show a patient.
+- Agents see pictures through `/api/files/:id/picture`, which shrinks them in that container
+  too. A picture can hold instructions, so it gets no more trust than what customers write.
 - Without `KAISHA_MEDIA_IMAGE`, as in `npm run dev`, files stay as they came.
   Tests pass `setup({ media })`.
 
