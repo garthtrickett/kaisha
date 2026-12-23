@@ -1,0 +1,16 @@
+[Unit]
+Description=Kaisha
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/kaisha/app/apps/server
+EnvironmentFile=%h/.config/kaisha/env
+Environment=KAISHA_DB=%h/.local/share/kaisha/data/kaisha.db PORT=8787 HOST=127.0.0.1
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning --import tsx src/main.ts
+Restart=always
+RestartSec=2
+MemoryMax=768M
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
