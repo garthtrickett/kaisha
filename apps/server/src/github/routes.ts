@@ -13,7 +13,7 @@ import { HttpError, parseBody } from "../http";
 import { newToken } from "../id";
 import type { Notify } from "../push";
 import type { Broadcaster } from "../sync";
-import { getApp, GitHubError, saveApp, type Delivery, type GitHub } from "./api";
+import { getApp, GitHubError, saveApp, type App, type Delivery, type GitHub } from "./api";
 import { advance } from "./land";
 import { isInHistory, Push, resultOf } from "./rules";
 import { codeAt, getChange, getRepo, landedIn, saveChange, saveRepo, takeChecks, takeMainChecks, takePush, unknownRepos, type Effects } from "./store";
@@ -157,16 +157,17 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
     .post("/live", async (c) => {
       const { repo: name, commit } = await parseBody(c, LiveRequest);
       const app = getApp(db);
-      const known = getRepo(db, name);
-      if (!app || !known) throw new HttpError(404, `${name} isn't a repository the team works in. GET /api/snapshot lists them in \`repos\`.`);
+      const isNew = unknownRepos(db).includes(name);
+      if (!app || (!isNew && !getRepo(db, name))) throw new HttpError(404, `${name} isn't a repository the team works in. GET /api/snapshot lists them in \`repos\`.`);
       return inTurn(async () => {
+        if (isNew) await meetRepo({ db, live, github }, app, name);
         const history = await (await github.repo(app, name)).history(commit).catch((err: unknown) => {
           console.error(err);
           throw new HttpError(502, `GitHub couldn't find ${commit} in ${name}. Has it been pushed?`);
         });
-        const live = { sha: history[0]!.sha, at: Date.now() };
+        const deployed = { sha: history[0]!.sha, at: Date.now() };
         const recorded = transaction(db, () => [
-          saveRepo(db, { ...getRepo(db, name)!, live }),
+          saveRepo(db, { ...getRepo(db, name)!, live: deployed }),
           ...landedIn(db, name)
             .map((change) => ({ change, isLive: isInHistory(change, history) }))
             .filter(({ change, isLive }) => change.isLive !== isLive)
@@ -197,21 +198,25 @@ export function missed(deliveries: readonly Delivery[]): Delivery["id"][] {
     .reverse(); // oldest first
 }
 
-/** Looks at the main branch of repositories the team has just begun using. */
-async function meetRepos({ db, live, github }: Pick<GitHubDeps, "db" | "live" | "github">): Promise<void> {
-  const app = getApp(db);
+type MeetDeps = Pick<GitHubDeps, "db" | "live" | "github">;
+
+/** Looks at the main branch of a repository the team has just begun using. */
+async function meetRepo({ db, live, github }: MeetDeps, app: App, name: string): Promise<void> {
+  const repo = await github.repo(app, name);
+  const branch = await repo.mainBranch();
+  const [commit, runs] = await Promise.all([repo.commit(branch), repo.checkRuns(`heads/${branch}`)]);
+  if (getRepo(db, name)) return; // a push told us meanwhile
+  live.broadcast(transaction(db, () => saveRepo(db, { name, branch, ...commit, checks: resultOf(runs), live: null })));
+}
+
+async function meetRepos(deps: MeetDeps): Promise<void> {
+  const app = getApp(deps.db);
   if (!app) return;
-  for (const name of unknownRepos(db)) {
-    const repo = await github.repo(app, name);
-    const branch = await repo.mainBranch();
-    const [commit, runs] = await Promise.all([repo.commit(branch), repo.checkRuns(`heads/${branch}`)]);
-    if (getRepo(db, name)) continue; // a push told us meanwhile
-    live.broadcast(transaction(db, () => saveRepo(db, { name, branch, ...commit, checks: resultOf(runs), live: null })));
-  }
+  for (const name of unknownRepos(deps.db)) await meetRepo(deps, app, name);
 }
 
 /** GitHub tries once, so whatever happened while we were down has to be asked for. */
-export async function catchUp({ db, live, github }: Pick<GitHubDeps, "db" | "live" | "github">): Promise<void> {
+export async function catchUp({ db, live, github }: MeetDeps): Promise<void> {
   const app = getApp(db);
   if (!app) return;
   for (const id of missed(await github.deliveries(app))) {
