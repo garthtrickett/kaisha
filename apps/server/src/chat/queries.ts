@@ -248,6 +248,12 @@ export function unreadFor(db: Db, userId: string): Record<string, Unread> {
   return Object.fromEntries(rows.map((r) => [r.id, { count: r.count, mentions: r.mentions }]));
 }
 
+/** The newest message this user has seen there, in or out of a thread. */
+export function lastRead(db: Db, userId: string, channelId: string): string | null {
+  const row = db.prepare("SELECT last_read_id FROM channel_reads WHERE user_id = ? AND channel_id = ?").get(userId, channelId);
+  return (row as { last_read_id: string } | undefined)?.last_read_id ?? null;
+}
+
 export function markRead(db: Db, userId: string, channelId: string): void {
   db.prepare(
     `INSERT INTO channel_reads (user_id, channel_id, last_read_id)

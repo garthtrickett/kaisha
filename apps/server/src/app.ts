@@ -1,3 +1,4 @@
+import { createAlerts, type AlertDeps } from "./alerts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { SESSION_COOKIE, type EventsResponse, type Inbox, type Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
@@ -21,7 +22,7 @@ import { backlog, currentSeq } from "./sync";
 /** Under a minute, so nothing in between gives up on the connection first. */
 const MAX_WAIT_S = 50;
 
-export type AppDeps = AuthDeps & ChatDeps & SupportDeps & GitHubDeps & { mail: MailGateway; media: MediaTools | null };
+export type AppDeps = AuthDeps & Omit<ChatDeps, "onMessage"> & SupportDeps & GitHubDeps & AlertDeps & { mail: MailGateway; media: MediaTools | null };
 
 export function createApp(deps: AppDeps) {
   const { db, live, filesDir, media } = deps;
@@ -31,6 +32,7 @@ export function createApp(deps: AppDeps) {
     media,
     announce: ({ kind, messageId }, write) => (kind === "chat" ? changeStoredMessage : changeSupportMessage)(db, live, messageId, write),
   });
+  const alerts = createAlerts(deps);
   const app = new Hono<AuthedEnv>();
 
   app.onError((err, c) => {
@@ -89,6 +91,7 @@ export function createApp(deps: AppDeps) {
       ...(c.get("support") !== "none" ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
       code: listCode(db),
       repos: listRepos(db),
+      alerts: alerts.listFor(me)?.slice() ?? null,
       seq: currentSeq(db),
     });
   });
@@ -117,7 +120,8 @@ export function createApp(deps: AppDeps) {
   app.route("/api/customers", supportRoutes(deps));
   app.route("/api/github", github.team);
   app.route("/api/push", pushRoutes(deps));
-  app.route("/api", chatRoutes(deps));
+  app.route("/api/alerts", alerts.routes);
+  app.route("/api", chatRoutes({ ...deps, onMessage: alerts.arrived }));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/mcp", mcpRoutes({ db, appUrl: deps.appUrl, request: (path, init) => app.request(path, init) }));
   // Agents look here for a way to sign in. There's none, and the web app's page would confuse them.

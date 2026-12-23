@@ -6,6 +6,7 @@
  */
 import {
   AgentAccess,
+  AlertsResponse,
   ChannelResponse,
   CodeChangeResponse,
   CodeRepoResponse,
@@ -441,6 +442,23 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
       return say(`Posted in ${conversation} (id ${id})`);
     },
   );
+
+  if (s.alerts) {
+    server.registerTool(
+      "set_alert",
+      {
+        description: `Makes ${nameOf(s, s.me.agentOf)}'s phone ring like an alarm for new messages in a conversation, or stops that. Only when they ask. It rings for: ${s.alerts.map((id) => placeOf(s, id)).join(", ") || "none"}.`,
+        inputSchema: z.object({ conversation: conversationName, on: z.boolean() }),
+        annotations: { ...WRITES, idempotentHint: true },
+      },
+      async ({ conversation, on }) => {
+        const found = findConversation(s, conversation);
+        if ("nothingYetWith" in found) throw new Problem("There's nothing in that conversation yet, so there's nothing to ring for.");
+        await call(`/api/alerts/${found.channelId}`, AlertsResponse, on ? "PUT" : "DELETE");
+        return say(on ? `Rings for new messages in ${conversation}.` : `No longer rings for ${conversation}.`);
+      },
+    );
+  }
 
   server.registerTool(
     "finish_item",

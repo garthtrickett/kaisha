@@ -1,9 +1,10 @@
 import type { AgentAccess, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
+import type { Alarm } from "../src/alerts";
 import { noTools, setup } from "./helpers";
 
-async function world(access?: AgentAccess) {
-  const t = setup({ media: noTools });
+async function world(access?: AgentAccess, alarm?: Alarm) {
+  const t = setup({ media: noTools, alarm });
   const alice = await t.login("alice");
   const { key } = await (await t.call(alice, "/api/agents", { name: "helper", access })).json();
   const post = (body: unknown, headers: Record<string, string> = { authorization: `Bearer ${key}` }) =>
@@ -125,6 +126,17 @@ describe("MCP", () => {
       { type: "image", data: Buffer.from("small").toString("base64"), mimeType: "image/jpeg" },
     ]);
     expect(await use("view_picture", { file: secret })).toBe("ERROR: File not found");
+  });
+
+  it("sets alerts, but only for a person whose phone can ring", async () => {
+    expect(JSON.stringify(await (await world()).rpc("tools/list", {}))).not.toContain("set_alert");
+    const { use, rpc, db, snapshot, channel } = await world(undefined, { email: "alice@home.test", ring: () => {}, waitMs: 0 });
+    db.prepare("UPDATE users SET email = 'alice@home.test' WHERE name = 'alice'").run();
+    expect(await use("set_alert", { conversation: "#general", on: true })).toBe("Rings for new messages in #general.");
+    expect((await snapshot()).alerts).toEqual([channel]);
+    expect(JSON.stringify(await rpc("tools/list", {}))).toContain("It rings for: #general.");
+    await use("set_alert", { conversation: "#general", on: false });
+    expect((await snapshot()).alerts).toEqual([]);
   });
 
   it("shows no sign of customers without access to them", async () => {

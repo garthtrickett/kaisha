@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { alarmProgram, type Alarm } from "./alerts";
 import { parseAllowed } from "./auth";
 import { openDb } from "./db";
 import { parseMailboxes } from "./email";
@@ -21,6 +22,9 @@ if (!allowedEmails.length && !devLogin) {
   console.warn("Nobody can sign in: set KAISHA_ALLOWED_EMAILS, e.g. jo@example.com,@example.org");
 }
 
+const { KAISHA_ALARM_COMMAND: alarmCommand, KAISHA_ALARM_EMAIL: alarmEmail } = process.env;
+const alarm: Alarm | null = alarmCommand && alarmEmail ? { email: alarmEmail, ring: alarmProgram(alarmCommand), waitMs: 10_000 } : null;
+
 const { port } = await startServer({
   db: openDb(dbPath),
   port: Number(process.env.PORT ?? 8787),
@@ -35,6 +39,7 @@ const { port } = await startServer({
     name: process.env.KAISHA_SUPPORT_NAME ?? "Support",
     hint: process.env.KAISHA_SUPPORT_HINT ?? "",
   },
+  alarm,
   mailboxes: parseMailboxes(process.env.KAISHA_MAILBOXES),
   webDist: resolve(here, "../../web/dist"),
 });
