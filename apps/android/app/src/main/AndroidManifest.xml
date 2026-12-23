@@ -53,7 +53,7 @@
             android:excludeFromRecents="true"
             android:label="@string/update_title"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            android:theme="@style/Update">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -72,6 +72,19 @@
         </service>
         <activity android:name="com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity" />
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" />
+
+        <!-- The browser's settings for the site, from a long press on the icon. The library switches this
+             on when it starts, and crashes if it's not here. -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false">
+            <meta-data android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL" android:value="@string/site" />
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- Hands the opening screen's picture to the browser. -->
         <provider
