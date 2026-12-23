@@ -301,6 +301,21 @@ describe("what's live", () => {
     await push("main", [{ id: "m4", message: "More" }]);
     expect((await snapshot()).repos).toMatchObject([{ sha: "m4", live: { sha: "m1" } }]);
   });
+
+  it("can be told before we had a chance to look at the repository", async () => {
+    const { push, call, alice, answers, asked, snapshot } = await world();
+    const about = "GET /repos/acme/app";
+    const answer = answers[about];
+    delete answers[about]; // GitHub is having a moment
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    await expect.poll(() => asked).toContain(about);
+    expect((await snapshot()).repos).toEqual([]);
+
+    answers[about] = answer;
+    answers["GET /repos/acme/app/commits"] = [{ sha: "m0", commit: { message: "Before", author: { name: "Al" }, committer: { date: "1970-01-01T00:00:00Z" } }, author: null }];
+    expect((await call(alice, "/api/github/live", { repo: "acme/app", commit: "m0" })).status).toBe(200);
+    expect((await snapshot()).repos).toMatchObject([{ sha: "m0", live: { sha: "m0" } }]);
+  });
 });
 
 describe("landing", () => {
