@@ -1,5 +1,5 @@
 /** Inbox slice: everything that needs someone, in one list. Other slices put things in with `deliver`. */
-import { UpdateInboxRequest, type InboxItem } from "@kaisha/protocol";
+import { UpdateInboxRequest, type EmailInboxItem, type InboxItem, type TeamInboxItem } from "@kaisha/protocol";
 import { Hono } from "hono";
 import type { AuthedEnv } from "./auth";
 import { transaction, type Db } from "./db";
@@ -8,9 +8,10 @@ import { newId } from "./id";
 import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 
 /** New activity for someone. The same subject again updates and reopens the same item. */
-export type InboxEntry = Readonly<
-  Pick<InboxItem, "actorId" | "channelId" | "threadId" | "cause"> & { userId: string; subject: string }
->;
+export type InboxEntry = Readonly<{ userId: string; subject: string; at?: number; about: About }>;
+
+type Common = "id" | "version" | "state" | "at";
+type About = Omit<TeamInboxItem, Common> | Omit<EmailInboxItem, Common>;
 
 /** Plenty to work through. Older ones come back into view, on the next load, as these are done. */
 const MAX_OPEN = 200;
@@ -20,43 +21,26 @@ type ItemRow = {
   version: number;
   state: InboxItem["state"];
   at: number;
-  actor_id: string;
-  channel_id: string;
-  thread_id: string | null;
-  cause: string;
+  about: string;
 };
 const toItem = (r: ItemRow): InboxItem => ({
   id: r.id,
   version: r.version,
   state: r.state,
   at: r.at,
-  actorId: r.actor_id,
-  channelId: r.channel_id,
-  threadId: r.thread_id,
-  cause: JSON.parse(r.cause) as InboxItem["cause"],
+  ...(JSON.parse(r.about) as About),
 });
 
 /** Call inside the transaction that wrote the activity, then broadcast the result after commit. */
 export function deliver(db: Db, entry: InboxEntry): Recorded {
   const row = db
     .prepare(
-      `INSERT INTO inbox_items (id, user_id, subject, state, at, actor_id, channel_id, thread_id, cause)
-       VALUES (?, ?, ?, 'unread', ?, ?, ?, ?, ?)
+      `INSERT INTO inbox_items (id, user_id, subject, state, at, about) VALUES (?, ?, ?, 'unread', ?, ?)
        ON CONFLICT (user_id, subject) DO UPDATE SET
-         version = version + 1, state = 'unread', at = MAX(excluded.at, at + 1), actor_id = excluded.actor_id,
-         thread_id = excluded.thread_id, cause = excluded.cause
+         version = version + 1, state = 'unread', at = MAX(excluded.at, at + 1), about = excluded.about
        RETURNING *`,
     )
-    .get(
-      newId(),
-      entry.userId,
-      entry.subject,
-      Date.now(),
-      entry.actorId,
-      entry.channelId,
-      entry.threadId,
-      JSON.stringify(entry.cause),
-    ) as ItemRow;
+    .get(newId(), entry.userId, entry.subject, entry.at ?? Date.now(), JSON.stringify(entry.about)) as ItemRow;
   return recordEvent(db, { type: "inbox.updated", item: toItem(row) }, [entry.userId]);
 }
 
@@ -66,6 +50,20 @@ export function openItems(db: Db, userId: string): InboxItem[] {
     .prepare("SELECT * FROM inbox_items WHERE user_id = ? AND state != 'done' ORDER BY at DESC LIMIT ?")
     .all(userId, MAX_OPEN) as ItemRow[];
   return rows.map(toItem);
+}
+
+export function itemAbout(db: Db, userId: string, subject: string): InboxItem | null {
+  const row = db.prepare("SELECT * FROM inbox_items WHERE user_id = ? AND subject = ?").get(userId, subject) as
+    | ItemRow
+    | undefined;
+  return row ? toItem(row) : null;
+}
+
+/** Call inside a transaction, then broadcast the result after commit. */
+export function setItemState(db: Db, userId: string, before: InboxItem, state: InboxItem["state"]) {
+  const item: InboxItem = { ...before, state, version: before.version + 1 };
+  db.prepare("UPDATE inbox_items SET state = ?, version = ? WHERE id = ?").run(item.state, item.version, item.id);
+  return { item, recorded: recordEvent(db, { type: "inbox.updated", item }, [userId]) };
 }
 
 export function inboxRoutes({ db, live }: { db: Db; live: Broadcaster }) {
@@ -78,11 +76,7 @@ export function inboxRoutes({ db, live }: { db: Db; live: Broadcaster }) {
     if (!row) throw new HttpError(404, "Inbox item not found");
     const before = toItem(row);
     if (before.at !== at || before.state === state) return c.json({ item: before });
-    const item: InboxItem = { ...before, state, version: before.version + 1 };
-    const recorded = transaction(db, () => {
-      db.prepare("UPDATE inbox_items SET state = ?, version = ? WHERE id = ?").run(item.state, item.version, item.id);
-      return recordEvent(db, { type: "inbox.updated", item }, [me]);
-    });
+    const { item, recorded } = transaction(db, () => setItemState(db, me, before, state));
     live.broadcast(recorded);
     return c.json({ item });
   });

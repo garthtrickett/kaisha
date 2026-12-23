@@ -139,6 +139,70 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX inbox_open ON inbox_items(user_id, at) WHERE state != 'done';
   `,
+  `
+  -- Email items have no actor or channel, so those move into one JSON column with the cause.
+  CREATE TABLE inbox_items_2 (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('unread', 'read', 'done')),
+    at INTEGER NOT NULL,
+    about TEXT NOT NULL,
+    UNIQUE (user_id, subject)
+  );
+  INSERT INTO inbox_items_2 SELECT id, version, user_id, subject, state, at,
+    json_object('actorId', actor_id, 'channelId', channel_id, 'threadId', thread_id, 'cause', json(cause)) FROM inbox_items;
+  DROP TABLE inbox_items;
+  ALTER TABLE inbox_items_2 RENAME TO inbox_items;
+  CREATE INDEX inbox_open ON inbox_items(user_id, at) WHERE state != 'done';
+
+  -- How far each mailbox has been copied. IMAP uids only mean something within one uid_validity.
+  CREATE TABLE mail_cursors (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    uid_validity TEXT NOT NULL,
+    last_uid INTEGER NOT NULL
+  );
+  CREATE TABLE mail_messages (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    uid INTEGER NOT NULL,
+    thread_id TEXT NOT NULL,
+    message_id TEXT,
+    refs TEXT NOT NULL,
+    from_name TEXT NOT NULL,
+    from_address TEXT NOT NULL,
+    people TEXT NOT NULL, -- JSON: to, cc, replyTo
+    subject TEXT NOT NULL,
+    text TEXT NOT NULL,
+    html BLOB, -- gzipped
+    attachments TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    outgoing INTEGER NOT NULL,
+    seen INTEGER NOT NULL,
+    in_inbox INTEGER NOT NULL,
+    UNIQUE (user_id, uid)
+  );
+  CREATE INDEX mail_thread ON mail_messages(user_id, thread_id, at);
+  CREATE VIRTUAL TABLE mail_search USING fts5(subject, from_name, from_address, text,
+    content = 'mail_messages', content_rowid = 'id', tokenize = 'porter unicode61');
+  CREATE TRIGGER mail_search_insert AFTER INSERT ON mail_messages BEGIN
+    INSERT INTO mail_search (rowid, subject, from_name, from_address, text)
+    VALUES (new.id, new.subject, new.from_name, new.from_address, new.text);
+  END;
+  CREATE TRIGGER mail_search_delete AFTER DELETE ON mail_messages BEGIN
+    INSERT INTO mail_search (mail_search, rowid, subject, from_name, from_address, text)
+    VALUES ('delete', old.id, old.subject, old.from_name, old.from_address, old.text);
+  END;
+  -- So a retried send never goes out twice.
+  CREATE TABLE mail_sends (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('sending', 'sent')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, client_id)
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

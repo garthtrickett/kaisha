@@ -97,12 +97,15 @@ export const InboxState = z.enum(["unread", "read", "done"]);
 export type InboxState = z.infer<typeof InboxState>;
 
 /** Something that needs someone: one per conversation, thread, mention or issue. New activity reopens it. */
-export const InboxItem = z.object({
+const inboxItem = {
   id: z.string(),
   version: z.number(),
   state: InboxState,
   /** When the latest activity happened. Grows with each one, so it also identifies what the user has seen. */
   at: z.number(),
+};
+export const TeamInboxItem = z.object({
+  ...inboxItem,
   /** Whose activity it was. */
   actorId: z.string(),
   /** The channel, direct conversation or issue discussion it's in. */
@@ -117,7 +120,57 @@ export const InboxItem = z.object({
     z.object({ kind: z.literal("assigned") }),
   ]),
 });
+export type TeamInboxItem = z.infer<typeof TeamInboxItem>;
+
+export const EmailInboxItem = z.object({
+  ...inboxItem,
+  cause: z.object({
+    kind: z.literal("email"),
+    mailThreadId: z.string(),
+    from: z.string(),
+    subject: z.string(),
+    preview: z.string(),
+  }),
+});
+export type EmailInboxItem = z.infer<typeof EmailInboxItem>;
+
+export const InboxItem = z.union([TeamInboxItem, EmailInboxItem]);
 export type InboxItem = z.infer<typeof InboxItem>;
+
+export const MailAddress = z.object({ name: z.string(), address: z.string() });
+export type MailAddress = z.infer<typeof MailAddress>;
+
+export const MailMessage = z.object({
+  id: z.string(),
+  from: MailAddress,
+  to: z.array(MailAddress),
+  cc: z.array(MailAddress),
+  /** Where the sender wants replies, when that isn't `from`. */
+  replyTo: z.array(MailAddress),
+  subject: z.string(),
+  at: z.number(),
+  text: z.string(),
+  /** Untrusted. Only ever show it sandboxed. */
+  html: z.string().nullable(),
+  /** Fetched by position. */
+  attachments: z.array(z.object({ name: z.string(), type: z.string(), size: z.number() })),
+  /** Sent by the mailbox's owner. */
+  outgoing: z.boolean(),
+  seen: z.boolean(),
+});
+export type MailMessage = z.infer<typeof MailMessage>;
+
+/** An email conversation as shown in lists. */
+export const MailThread = z.object({
+  id: z.string(),
+  from: z.string(),
+  subject: z.string(),
+  preview: z.string(),
+  at: z.number(),
+  count: z.number(),
+  unread: z.boolean(),
+});
+export type MailThread = z.infer<typeof MailThread>;
 
 export const ChannelName = z
   .string()
@@ -195,6 +248,20 @@ export type IssuePatch = z.infer<typeof UpdateIssueRequest>;
 /** Ignored if there has been newer activity than `at`, so nothing unseen gets marked. */
 export const UpdateInboxRequest = z.object({ state: InboxState, at: z.number() });
 
+const EmailAddress = z.string().trim().max(254).pipe(z.email("Enter a valid email address"));
+
+export const SendMailRequest = z.object({
+  /** Idempotency key: the same one never sends twice. */
+  clientId: z.string().min(1).max(64),
+  to: z.array(EmailAddress).min(1, "Add someone to send it to").max(50),
+  cc: z.array(EmailAddress).max(50).default([]),
+  subject: z.string().trim().max(500).regex(/^[^\r\n]*$/, "Subjects are one line"),
+  body: z.string().trim().min(1, "Write something first").max(100_000),
+  /** The message this answers. */
+  replyToId: z.string().nullable().default(null),
+});
+export type OutgoingMail = z.input<typeof SendMailRequest>;
+
 /** A browser's PushSubscription, as JSON. */
 export const PushSubscriptionRequest = z.object({
   endpoint: z.url({ protocol: /^https$/ }).max(2000),
@@ -211,7 +278,11 @@ export const IssueResponse = z.object({ issue: Issue });
 export const InboxItemResponse = z.object({ item: InboxItem });
 export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
-export const SearchResponse = z.object({ messages: z.array(Message) });
+export const SearchResponse = z.object({ messages: z.array(Message), mail: z.array(MailThread).default([]) });
+export type SearchResponse = z.infer<typeof SearchResponse>;
+export const MailThreadsResponse = z.object({ threads: z.array(MailThread), hasMore: z.boolean() });
+export type MailThreadsResponse = z.infer<typeof MailThreadsResponse>;
+export const MailThreadResponse = z.object({ messages: z.array(MailMessage) });
 export const AuthConfig = z.object({ devLogin: z.boolean() });
 export type AuthConfig = z.infer<typeof AuthConfig>;
 
@@ -226,6 +297,8 @@ export const Snapshot = z.object({
   inbox: z
     .object({ items: z.array(InboxItem), messages: z.array(Message) })
     .default({ items: [], messages: [] }),
+  /** The user's connected email address. */
+  mailbox: z.string().nullable().default(null),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -250,6 +323,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("issue.updated"), issue: Issue }),
   /** Sent only to the item's owner. */
   z.object({ type: z.literal("inbox.updated"), item: InboxItem }),
+  /** Email arrived or changed. Sent only to the mailbox's owner, who reloads what they have open. */
+  z.object({ type: z.literal("mail.changed"), threadIds: z.array(z.string()) }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 

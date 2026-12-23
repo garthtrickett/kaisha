@@ -1,6 +1,6 @@
-import type { User } from "@kaisha/protocol";
+import type { MailMessage, User } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
-import { completeMention, issueFromMessage, matchUsers, mentionBeingTyped, tokenize } from "../src/format";
+import { completeMention, emailPage, issueFromMessage, matchUsers, mentionBeingTyped, replyRecipients, tokenize } from "../src/format";
 import { channelUrl, issueUrl, parseRoute } from "../src/route";
 
 const kinds = (body: string) => tokenize(body).map((t) => `${t.kind}:${t.text}`);
@@ -68,5 +68,28 @@ describe("routes", () => {
     expect(parseRoute(issueUrl(12))).toEqual({ page: "issue", number: 12, messageId: null });
     expect(parseRoute("#/i/x")).toEqual({ page: "home" });
     expect(parseRoute("")).toEqual({ page: "home" });
+  });
+});
+
+describe("email", () => {
+  const person = (address: string) => ({ name: "", address });
+  const mail = (over: Partial<MailMessage>) =>
+    ({ from: person("jo@x"), to: [person("Me@x"), person("al@x")], cc: [person("cy@x")], replyTo: [], outgoing: false, ...over }) as MailMessage;
+
+  it("answers the sender, or everyone but yourself", () => {
+    expect(replyRecipients(mail({}), "me@x", false)).toEqual({ to: ["jo@x"], cc: [] });
+    expect(replyRecipients(mail({}), "me@x", true)).toEqual({ to: ["jo@x"], cc: ["al@x", "cy@x"] });
+    expect(replyRecipients(mail({ replyTo: [person("list@x")] }), "me@x", false).to).toEqual(["list@x"]);
+  });
+
+  it("continues with the same people after your own message", () => {
+    expect(replyRecipients(mail({ from: person("me@x"), outgoing: true }), "me@x", false)).toEqual({ to: ["al@x"], cc: [] });
+  });
+
+  it("puts the content policy before anything the sender wrote", () => {
+    const page = emailPage("<p>hi</p>", false);
+    expect(page.indexOf("Content-Security-Policy")).toBeLessThan(page.indexOf("<p>hi"));
+    expect(page).not.toContain("https:");
+    expect(emailPage("", true)).toContain("img-src data: https:");
   });
 });

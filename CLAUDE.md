@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, chat, issues, inbox, push, sync (+ email later)
+apps/server         vertical slices: auth, chat, email, issues, inbox, push, sync
 apps/web            React UI that renders from the client's state
 ```
 
@@ -77,6 +77,18 @@ The inbox holds one item per conversation, thread, mention or issue. Whoever
 gets a notification gets an item: slices call `deliver` in the transaction that
 writes the activity. An item's `at` identifies what the user had seen, so
 marking it done never hides something newer.
+
+## Email
+
+`apps/server/src/email/gmail.ts` keeps an IMAP connection per mailbox and copies
+new mail into SQLite. It opens Gmail **read-only**: reading or finishing mail in
+Kaisha changes nothing in Gmail. Changes made in Gmail do come across.
+
+- **Email HTML is hostile.** It's only shown through `emailPage` in a sandboxed
+  frame without scripts, and remote images wait for a click.
+- **A send never repeats.** `mail_sends` claims the `clientId` first. If the
+  outcome is unknown the user is told, not retried.
+- Never run tests or a dev server against a real mailbox.
 
 ## Commands
 

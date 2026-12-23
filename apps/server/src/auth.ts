@@ -69,6 +69,11 @@ const toUser = (r: UserRow): User => ({ id: r.id, name: r.name, createdAt: r.cre
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
+export function emailOf(db: Db, userId: string): string | null {
+  const row = db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string | null } | undefined;
+  return row?.email ?? null;
+}
+
 export function listUsers(db: Db): User[] {
   return (db.prepare("SELECT id, name, created_at FROM users ORDER BY name").all() as UserRow[]).map(toUser);
 }
@@ -76,7 +81,7 @@ export function listUsers(db: Db): User[] {
 const userByName = (db: Db, name: string) =>
   db.prepare("SELECT id, name, created_at FROM users WHERE name = ?").get(name) as UserRow | undefined;
 
-const userByEmail = (db: Db, email: string) =>
+export const userByEmail = (db: Db, email: string) =>
   db.prepare("SELECT id, name, created_at FROM users WHERE email = ?").get(email) as UserRow | undefined;
 
 export function userForToken(db: Db, token: string): User | null {

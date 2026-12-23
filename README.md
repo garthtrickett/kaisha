@@ -8,10 +8,11 @@ Early days. We're building it for our own team first.
 
 - Inbox: one list of the messages, mentions, replies and issues that need you
 - Chat: channels, direct messages, threads, mentions, reactions, files, search and phone notifications
+- Email: read, search, answer and send from a connected Gmail account, with new mail from people in the inbox
 - Issues: list and board, comments, labels, and turning a message into an issue
 - Works through dropped connections, and on phones as a home-screen app
 
-**Next:** email, in the same inbox.
+**Next:** whatever we miss most while using it.
 
 ## Run it locally
 
@@ -46,6 +47,7 @@ Back up the database and the uploads folder together.
 | `KAISHA_ALLOWED_EMAILS` | Who can sign in: addresses, or `@domain` for everyone at a domain. |
 | `KAISHA_SMTP_URL` | Mail server for sign-in links. Without it, links are printed to the console. |
 | `KAISHA_MAIL_FROM` | Sender of those emails. |
+| `KAISHA_MAILBOXES` | Gmail accounts to connect, as `address:app-password`, separated by commas. Each belongs to the person who signs in with that address. |
 | `KAISHA_DB` | Database file. Defaults to `data/kaisha.db`. |
 | `KAISHA_FILES` | Folder for uploads. Defaults to `files` next to the database. |
 | `PORT`, `HOST` | Where the server listens. Defaults to `127.0.0.1:8787`. |

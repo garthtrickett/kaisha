@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAllowed } from "./auth";
 import { openDb } from "./db";
+import { parseMailboxes } from "./email";
 import { createMailer } from "./mail";
 import { startServer } from "./server";
 
@@ -28,6 +29,7 @@ const { port } = await startServer({
   devLogin,
   filesDir: resolve(process.env.KAISHA_FILES ?? resolve(dirname(dbPath), "files")),
   sendMail: createMailer(process.env.KAISHA_SMTP_URL, process.env.KAISHA_MAIL_FROM ?? "Kaisha <kaisha@localhost>"),
+  mailboxes: parseMailboxes(process.env.KAISHA_MAILBOXES),
   webDist: resolve(here, "../../web/dist"),
 });
 console.log(`kaisha server on http://${host}:${port} (db: ${dbPath})`);

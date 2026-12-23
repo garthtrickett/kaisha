@@ -191,6 +191,19 @@ time, .edited { color: var(--muted); font-size: 12px; }
 .inbox-row.unread .inbox-title { font-weight: 600; }
 .unread-dot { position: absolute; left: 11px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .inbox-row time { white-space: nowrap; }
+.mail { padding: 0 16px 16px; }
+.mail > h1 { font-size: 18px; padding: 14px 0; overflow-wrap: anywhere; }
+.mail-message { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+.mail-head {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 0; background: none; text-align: left;
+}
+.mail-head .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-message > .small { margin: 0; padding: 0 12px 8px; overflow-wrap: anywhere; }
+.mail-message > .body { padding: 0 12px 12px; }
+.mail-message iframe { display: block; width: 100%; border: 0; background: white; }
+.mail-message > .row { padding: 8px 12px; flex-wrap: wrap; }
+.mail-form { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+dialog .mail-form { border: 0; padding: 0; }
 .status { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--muted); }
 .status.backlog { border-style: dotted; }
 .status.in_progress { border-color: #eab308; background: linear-gradient(90deg, #eab308 50%, transparent 50%); }

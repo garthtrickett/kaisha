@@ -12,7 +12,8 @@ import { ChannelPane, ThreadPane } from "./Chat";
 import { issueFromMessage } from "./format";
 import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
-import { INBOX_URL, ISSUES_URL, channelUrl, parseRoute, type Route } from "./route";
+import { MailPage, MailThreadPage, NewMailDialog } from "./Mail";
+import { INBOX_URL, ISSUES_URL, MAIL_URL, channelUrl, parseRoute, type Route } from "./route";
 import { SearchDialog } from "./Search";
 import { SettingsDialog } from "./Settings";
 import { ConfirmSignIn, SignIn } from "./SignIn";
@@ -45,6 +46,8 @@ function useRoute(client: KaishaClient, route: Route): void {
     if (route.page === "channel") return s.channels[route.channelId] ? route.channelId : null;
     return route.page === "issue" ? (selectIssue(s, route.number)?.channelId ?? null) : null;
   });
+  const mailId = route.page === "mail-thread" ? route.threadId : null;
+  useEffect(() => client.openMail(mailId), [client, mailId]);
   const messageId = "messageId" in route ? route.messageId : null;
 
   useEffect(() => {
@@ -63,6 +66,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
   const [draft, setDraft] = useState<Partial<NewIssue> | null>(null);
   const [searching, setSearching] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [newMail, setNewMail] = useState(false);
   const hasThread = useSelector(client, (s) => selectOpenThreadParent(s) !== null);
   const attention = useSelector(client, selectInboxUnread);
   useRoute(client, route);
@@ -97,6 +101,10 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
       <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
       {route.page === "inbox" ? (
         <InboxPage client={client} />
+      ) : route.page === "mail" ? (
+        <MailPage client={client} onNew={() => setNewMail(true)} />
+      ) : route.page === "mail-thread" ? (
+        <MailThreadPage key={route.threadId} client={client} threadId={route.threadId} />
       ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
       ) : route.page === "issue" ? (
@@ -108,6 +116,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
       {draft && <NewIssueDialog client={client} initial={draft} onClose={() => setDraft(null)} />}
       {searching && <SearchDialog client={client} onClose={() => setSearching(false)} />}
       {settings && <SettingsDialog client={client} onClose={() => setSettings(false)} />}
+      {newMail && <NewMailDialog client={client} onClose={() => setNewMail(false)} />}
       <Notice client={client} />
     </div>
   );
@@ -143,6 +152,7 @@ function Sidebar({
   const users = useSelector(client, (s) => Object.values(s.users).sort((a, b) => a.name.localeCompare(b.name)));
   const activeId = useSelector(client, (s) => s.activeChannelId);
   const unread = useSelector(client, (s) => s.unread);
+  const mailbox = useSelector(client, (s) => s.mailbox);
   const inboxUnread = useSelector(client, selectInboxUnread);
   const issueMentions = useSelector(client, (s) =>
     Object.values(s.issues).reduce((n, i) => n + (s.unread[i.channelId]?.mentions ?? 0), 0),
@@ -166,6 +176,11 @@ function Sidebar({
         <a href={INBOX_URL} className={`channel ${route.page === "inbox" ? "active" : ""} ${inboxUnread ? "unread" : ""}`}>
           Inbox {inboxUnread > 0 && <span className="badge">{inboxUnread}</span>}
         </a>
+        {mailbox && (
+          <a href={MAIL_URL} className={`channel ${route.page === "mail" || route.page === "mail-thread" ? "active" : ""}`}>
+            Email
+          </a>
+        )}
         <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
           Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
         </a>

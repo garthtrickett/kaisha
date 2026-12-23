@@ -10,10 +10,13 @@ import { WebSocketServer } from "ws";
 import { createApp, type AppDeps } from "./app";
 import { revokeDisallowedSessions, userForToken } from "./auth";
 import { deleteAbandonedFiles, ensureDefaultChannel } from "./chat";
+import { connectGmail, type Mailbox } from "./email";
 import { createNotify } from "./push";
 import { Hub } from "./sync";
 
-export interface ServerOptions extends Omit<AppDeps, "live" | "notify"> {
+export interface ServerOptions extends Omit<AppDeps, "live" | "notify" | "mail"> {
+  /** Gmail accounts to connect, each to the person with that address. */
+  mailboxes?: readonly Mailbox[];
   port: number;
   host: string;
   /** Built web app to serve, if present. */
@@ -53,13 +56,18 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
   deleteAbandonedFiles(db, opts.filesDir);
 
   const hub = new Hub();
-  const app = createApp({ ...opts, live: hub, notify: createNotify(db, opts.appUrl) });
+  const mail = connectGmail(db, hub, opts.mailboxes ?? []);
+  const app = createApp({ ...opts, live: hub, mail, notify: createNotify(db, opts.appUrl) });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     const root = relative(process.cwd(), opts.webDist);
     // Built assets have content hashes in their names; everything else must be rechecked after a deploy.
-    const onFound = (path: string, c: Context) =>
+    const onFound = (path: string, c: Context) => {
       c.header("cache-control", path.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+      // Pages opened from an email's links get no handle on this one, and nobody can frame it.
+      c.header("cross-origin-opener-policy", "same-origin");
+      c.header("content-security-policy", "frame-ancestors 'none'");
+    };
     app.use("/*", serveStatic({ root, onFound }));
     app.get("*", serveStatic({ path: `${root}/index.html`, onFound }));
   }

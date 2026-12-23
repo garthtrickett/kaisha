@@ -1,16 +1,18 @@
 import { channelTitle, selectChannels, selectIssues, type KaishaClient } from "@kaisha/client";
-import { ISSUE_PREFIX, type Message } from "@kaisha/protocol";
+import { ISSUE_PREFIX, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
-import { channelUrl, issueUrl } from "./route";
+import { channelUrl, issueUrl, mailUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 type Result = { key: string; label: string; detail: string; go: () => void };
 
-/** Jump to any channel, person, issue or message. */
+const NOTHING: SearchResponse = { messages: [], mail: [] };
+
+/** Jump to any channel, person, issue, message or email. */
 export function SearchDialog({ client, onClose }: { client: KaishaClient; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
-  const [messages, setMessages] = useState<readonly Message[]>([]);
+  const [found, setFound] = useState(NOTHING);
   const [picked, setPicked] = useState(0);
   const channels = useSelector(client, selectChannels);
   const issues = useSelector(client, selectIssues);
@@ -18,14 +20,14 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
 
   useEffect(() => dialog.current?.showModal(), []);
 
-  // Everything else is already on this device; only message text needs the server.
+  // Everything else is already on this device; only message and email text needs the server.
   useEffect(() => {
-    if (query.trim().length < 2) return setMessages([]);
+    if (query.trim().length < 2) return setFound(NOTHING);
     let current = true;
     const timer = setTimeout(() => {
       client.search(query).then(
-        (found) => current && setMessages(found),
-        () => current && setMessages([]),
+        (results) => current && setFound(results),
+        () => current && setFound(NOTHING),
       );
     }, 120);
     return () => {
@@ -64,10 +66,11 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       detail: `${ISSUE_PREFIX}-${i.number}`,
       go: goto(issueUrl(i.number)),
     })),
-    ...messages.map((m) => {
+    ...found.messages.map((m) => {
       const { where, url } = placeOf(m);
       return { key: m.id, label: m.body, detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
     }),
+    ...found.mail.map((t) => ({ key: `mail:${t.id}`, label: t.subject || t.preview, detail: `${t.from}, email`, go: goto(mailUrl(t.id)) })),
   ];
   const active = Math.min(picked, results.length - 1);
 
@@ -82,7 +85,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       <input
         autoFocus
         aria-label="Search"
-        placeholder="Search messages, issues, channels and people"
+        placeholder="Search messages, email, issues and people"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);

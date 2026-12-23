@@ -10,6 +10,7 @@ import type {
   InboxState,
   Issue,
   IssuePatch,
+  MailMessage,
   Message,
   MessagePage,
   ServerEvent,
@@ -66,6 +67,15 @@ export type State = Readonly<{
   threads: Readonly<Record<string, readonly string[]>>;
   issues: Readonly<Record<string, Issue>>;
   inbox: Readonly<Record<string, InboxItem>>;
+  /** The user's connected email address. */
+  mailbox: string | null;
+  /** Loaded email conversations, oldest message first. */
+  mail: Readonly<Record<string, readonly MailMessage[]>>;
+  /** Loaded conversations that have changed on the server since. */
+  staleMail: readonly string[];
+  /** Grows whenever email arrives or changes, so lists know to reload. */
+  mailRevision: number;
+  openMailId: string | null;
   outbox: readonly PendingMessage[];
   /** Laid over confirmed data by the selectors, oldest first. */
   changes: readonly PendingChange[];
@@ -92,6 +102,11 @@ export const initialState: State = {
   threads: {},
   issues: {},
   inbox: {},
+  mailbox: null,
+  mail: {},
+  staleMail: [],
+  mailRevision: 0,
+  openMailId: null,
   outbox: [],
   changes: [],
   unread: {},
@@ -114,6 +129,9 @@ export type Proposal =
   | { type: "channel"; channel: Channel }
   | { type: "issue"; issue: Issue }
   | { type: "inbox"; item: InboxItem }
+  | { type: "mail"; threadId: string; messages: readonly MailMessage[] }
+  | { type: "mail.opened"; threadId: string | null }
+  | { type: "mail.read"; threadId: string }
   | { type: "channel.opened"; channelId: string | null }
   | { type: "channel.read"; channelId: string }
   | { type: "target"; messageId: string | null }
@@ -154,6 +172,10 @@ export function present(state: State, p: Proposal): State {
         issues: byId(p.snapshot.issues),
         unread: p.snapshot.unread,
         inbox: byId(p.snapshot.inbox.items),
+        mailbox: p.snapshot.mailbox,
+        // Events may have been missed, so whatever is loaded could be out of date.
+        staleMail: Object.keys(state.mail),
+        mailRevision: state.mailRevision + 1,
       };
 
     case "event":
@@ -203,6 +225,22 @@ export function present(state: State, p: Proposal): State {
 
     case "inbox":
       return acceptItem(state, p.item);
+
+    case "mail":
+      return {
+        ...state,
+        mail: { ...state.mail, [p.threadId]: p.messages },
+        staleMail: state.staleMail.filter((id) => id !== p.threadId),
+      };
+
+    case "mail.opened":
+      return p.threadId === state.openMailId ? state : { ...state, openMailId: p.threadId };
+
+    case "mail.read": {
+      const messages = state.mail[p.threadId];
+      if (!messages) return state;
+      return { ...state, mail: { ...state.mail, [p.threadId]: messages.map((m) => ({ ...m, seen: true })) } };
+    }
 
     case "channel.opened":
       if (p.channelId === state.activeChannelId) return state;
@@ -281,6 +319,12 @@ function applyEvent(state: State, event: ServerEvent): State {
       return acceptIssue(state, event.issue);
     case "inbox.updated":
       return acceptItem(state, event.item);
+    case "mail.changed":
+      return {
+        ...state,
+        staleMail: [...new Set([...state.staleMail, ...event.threadIds.filter((id) => state.mail[id])])],
+        mailRevision: state.mailRevision + 1,
+      };
   }
 }
 
@@ -480,11 +524,20 @@ export const selectInbox = (s: State): readonly InboxItem[] =>
 export const selectInboxUnread = (s: State): number => selectInbox(s).filter((i) => i.state === "unread").length;
 
 /** Whether the user is looking at what an inbox item is about. */
-const isOnScreen = (s: State, item: InboxItem): boolean =>
-  s.focused &&
-  s.activeChannelId === item.channelId &&
-  s.timelines[item.channelId] !== undefined &&
-  (item.threadId === null || (s.openThreadId === item.threadId && s.threads[item.threadId] !== undefined));
+function isOnScreen(s: State, item: InboxItem): boolean {
+  if (!s.focused) return false;
+  if (!("channelId" in item)) {
+    const id = item.cause.mailThreadId;
+    return s.openMailId === id && s.mail[id] !== undefined && !s.staleMail.includes(id);
+  }
+  const { channelId, threadId } = item;
+  if (s.activeChannelId !== channelId || !s.timelines[channelId]) return false;
+  return threadId === null || (s.openThreadId === threadId && s.threads[threadId] !== undefined);
+}
+
+/** The inbox item for an email conversation, while it isn't done. */
+export const selectMailItem = (s: State, threadId: string): InboxItem | null =>
+  selectInbox(s).find((i) => i.cause.kind === "email" && i.cause.mailThreadId === threadId) ?? null;
 
 // --- Next actions ---
 
@@ -493,6 +546,8 @@ export type Effect =
   | { kind: "load-thread"; channelId: string; parentId: string }
   | { kind: "mark-read"; channelId: string }
   | { kind: "read-item"; itemId: string; at: number }
+  | { kind: "load-mail"; threadId: string }
+  | { kind: "read-mail"; threadId: string }
   | { kind: "send"; clientId: string }
   | { kind: "change"; id: string };
 
@@ -505,6 +560,9 @@ export function effectKey(e: Effect): string {
       return `${e.kind}:${e.parentId}`;
     case "read-item":
       return `${e.kind}:${e.itemId}:${e.at}`;
+    case "load-mail":
+    case "read-mail":
+      return `${e.kind}:${e.threadId}`;
     case "send":
       return `${e.kind}:${e.clientId}`;
     case "change":
@@ -527,6 +585,12 @@ export function nextActions(s: State): readonly Effect[] {
   }
   for (const item of selectInbox(s)) {
     if (item.state === "unread" && isOnScreen(s, item)) effects.push({ kind: "read-item", itemId: item.id, at: item.at });
+  }
+  const mailId = s.openMailId;
+  if (mailId) {
+    const mail = s.mail[mailId];
+    if (!mail || s.staleMail.includes(mailId)) effects.push({ kind: "load-mail", threadId: mailId });
+    else if (s.focused && mail.some((m) => !m.seen && !m.outgoing)) effects.push({ kind: "read-mail", threadId: mailId });
   }
   // One at a time, oldest first, so things reach the server in the order the user did them.
   const nextSend = s.outbox.find((p) => p.state === "queued");

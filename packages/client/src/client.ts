@@ -9,6 +9,8 @@ import {
   ChannelResponse,
   InboxItemResponse,
   IssueResponse,
+  MailThreadResponse,
+  MailThreadsResponse,
   MessagePage,
   MessageResponse,
   PushKeyResponse,
@@ -22,8 +24,10 @@ import {
   type InboxState,
   type Issue,
   type IssuePatch,
-  type Message,
+  type MailMessage,
   type NewIssue,
+  type OutgoingMail,
+  type Message,
   type PushSubscriptionRequest,
 } from "@kaisha/protocol";
 import { z } from "zod";
@@ -136,6 +140,18 @@ export class KaishaClient {
         const { item } = await this.requestInbox(effect.itemId, effect.at, "read");
         return this.present({ type: "inbox", item });
       }
+      case "load-mail": {
+        const { messages } = await this.api(`/api/mail/threads/${enc(effect.threadId)}`, MailThreadResponse).catch(
+          (err: unknown) => {
+            if (err instanceof ApiError && err.status === 404) return { messages: [] }; // deleted in Gmail
+            throw err;
+          },
+        );
+        return this.present({ type: "mail", threadId: effect.threadId, messages });
+      }
+      case "read-mail":
+        await this.api(`/api/mail/threads/${enc(effect.threadId)}/read`, z.unknown(), { method: "POST" });
+        return this.present({ type: "mail.read", threadId: effect.threadId });
       case "send":
         return this.send(effect.clientId);
       case "change":
@@ -213,6 +229,11 @@ export class KaishaClient {
   /** Null when no conversation is on screen. */
   openChannel(channelId: string | null): void {
     this.present({ type: "channel.opened", channelId });
+  }
+
+  /** Null when no email is on screen. */
+  openMail(threadId: string | null): void {
+    this.present({ type: "mail.opened", threadId });
   }
 
   openThread(parentId: string): void {
@@ -338,8 +359,22 @@ export class KaishaClient {
     return issue;
   }
 
-  async search(query: string): Promise<readonly Message[]> {
-    return (await this.api(`/api/search?q=${enc(query)}`, SearchResponse)).messages;
+  search(query: string): Promise<SearchResponse> {
+    return this.api(`/api/search?q=${enc(query)}`, SearchResponse);
+  }
+
+  /** Email conversations, newest first, from before `before` if given. */
+  mailThreads(before?: number): Promise<MailThreadsResponse> {
+    return this.api(`/api/mail/threads${before ? `?before=${before}` : ""}`, MailThreadsResponse);
+  }
+
+  /** Repeating a call with the same `clientId` never sends twice. */
+  async sendMail(mail: OutgoingMail): Promise<void> {
+    await this.api("/api/mail/send", z.unknown(), { method: "POST", body: mail });
+  }
+
+  mailAttachmentUrl(message: MailMessage, index: number): string {
+    return `${this.baseUrl}/api/mail/messages/${enc(message.id)}/attachments/${index}`;
   }
 
   async upload(file: Blob & { name?: string }): Promise<Attachment> {

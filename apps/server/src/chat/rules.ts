@@ -57,10 +57,12 @@ export function inboxEntry(message: Message, place: Place, userId: string): Inbo
   return {
     userId,
     subject: whole ? place.id : (message.parentId ?? message.id),
-    actorId: message.authorId,
-    channelId: message.channelId,
-    threadId: place.kind === "issue" ? null : message.parentId, // issue discussions have no threads
-    cause: { kind: "message", reason, messageId: message.id },
+    about: {
+      actorId: message.authorId,
+      channelId: message.channelId,
+      threadId: place.kind === "issue" ? null : message.parentId, // issue discussions have no threads
+      cause: { kind: "message", reason, messageId: message.id },
+    },
   };
 }
 

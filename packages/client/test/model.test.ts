@@ -1,4 +1,4 @@
-import type { InboxItem, Issue, Message, Snapshot } from "@kaisha/protocol";
+import type { InboxItem, Issue, MailMessage, Message, Snapshot, TeamInboxItem } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import {
   initialState,
@@ -27,6 +27,7 @@ const snapshot: Snapshot = {
   issues: [],
   unread: {},
   inbox: { items: [], messages: [] },
+  mailbox: null,
   seq: 10,
 };
 
@@ -195,7 +196,7 @@ describe("present", () => {
 });
 
 describe("inbox", () => {
-  const item = (over: Partial<InboxItem> = {}): InboxItem => ({
+  const item = (over: Partial<TeamInboxItem> = {}): TeamInboxItem => ({
     id: "i1",
     version: 1,
     state: "unread",
@@ -252,6 +253,56 @@ describe("inbox", () => {
     expect(reads(s)).toEqual([]);
     const open = [{ type: "thread.opened", parentId: "a1" }, { type: "thread", parentId: "a1", messages: [] }] satisfies Proposal[];
     expect(reads(open.reduce(present, s))).toHaveLength(1);
+  });
+});
+
+describe("email", () => {
+  const mail = (over: Partial<MailMessage> = {}): MailMessage => ({
+    id: "m1",
+    from: { name: "Jo", address: "jo@x.test" },
+    to: [],
+    cc: [],
+    replyTo: [],
+    subject: "Hi",
+    at: 1,
+    text: "Hello",
+    html: null,
+    attachments: [],
+    outgoing: false,
+    seen: false,
+    ...over,
+  });
+  const cause = { kind: "email" as const, mailThreadId: "t1", from: "Jo", subject: "Hi", preview: "Hello" };
+  const emailItem: InboxItem = { id: "i9", version: 1, state: "unread", at: 5, cause };
+  const effects = (s: State) => nextActions(s).filter((e) => /mail|item/.test(e.kind));
+  const opened: Proposal[] = [
+    ...ready,
+    { type: "event", seq: 11, event: { type: "inbox.updated", item: emailItem } },
+    { type: "mail.opened", threadId: "t1" },
+  ];
+
+  it("loads an opened email, then reads it and its inbox item", () => {
+    const s = run(...opened);
+    expect(effects(s)).toEqual([{ kind: "load-mail", threadId: "t1" }]);
+    const loaded = present(s, { type: "mail", threadId: "t1", messages: [mail()] });
+    expect(effects(loaded)).toEqual([
+      { kind: "read-item", itemId: "i9", at: 5 },
+      { kind: "read-mail", threadId: "t1" },
+    ]);
+    expect(effects(present(loaded, { type: "mail.read", threadId: "t1" }))).toHaveLength(1);
+  });
+
+  it("doesn't count an email as read in the background", () => {
+    const s = run(...opened, { type: "mail", threadId: "t1", messages: [mail()] }, { type: "focus", focused: false });
+    expect(effects(s)).toEqual([]);
+  });
+
+  it("reloads an open email when it changes", () => {
+    const loaded = run(...opened, { type: "mail", threadId: "t1", messages: [mail({ seen: true })] });
+    const changed = present(loaded, { type: "event", seq: 12, event: { type: "mail.changed", threadIds: ["t1", "t2"] } });
+    expect(changed.staleMail).toEqual(["t1"]);
+    expect(changed.mailRevision).toBe(loaded.mailRevision + 1);
+    expect(effects(changed)).toEqual([{ kind: "load-mail", threadId: "t1" }]);
   });
 });
 

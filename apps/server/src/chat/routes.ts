@@ -8,10 +8,12 @@ import {
   mentionedUserIds,
   type Message,
   type MessagePage,
+  type SearchResponse,
 } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { listUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
+import { searchThreads } from "../email";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import { deliver } from "../inbox";
@@ -242,7 +244,10 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
 
     .get("/search", (c) => {
       const query = ftsQuery(c.req.query("q") ?? "");
-      return c.json({ messages: query ? searchMessages(db, c.get("user").id, query) : [] });
+      const me = c.get("user").id;
+      return c.json<SearchResponse>(
+        query ? { messages: searchMessages(db, me, query), mail: searchThreads(db, me, query) } : { messages: [], mail: [] },
+      );
     });
 }
 

@@ -1,12 +1,17 @@
 import { channelTitle, selectInbox, type KaishaClient, type State } from "@kaisha/client";
 import { ISSUE_PREFIX, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
+import { when } from "./format";
 import { useShortcut } from "./Issues";
-import { channelUrl, issueUrl } from "./route";
+import { channelUrl, issueUrl, mailUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 /** How an item reads in the list and where it leads. */
 function describe(s: State, item: InboxItem): { title: string; preview: string; url: string } {
+  if (!("channelId" in item)) {
+    const { from, subject, preview, mailThreadId } = item.cause;
+    return { title: from, preview: [subject, preview].filter(Boolean).join(" · "), url: mailUrl(mailThreadId) };
+  }
   const who = s.users[item.actorId]?.name ?? "Someone";
   const issue = Object.values(s.issues).find((i) => i.channelId === item.channelId);
   const channel = s.channels[item.channelId];
@@ -30,11 +35,6 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
   const did = { mention: "mentioned you in", reply: "replied in", comment: "commented on" }[cause.reason];
   return { title: `${who} ${did} ${place}`, preview, url };
 }
-
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const when = (at: number): string =>
-  (new Date(at).toDateString() === new Date().toDateString() ? timeFmt : dateFmt).format(at);
 
 const focusRow = (id: string | undefined) => document.querySelector<HTMLElement>(`[data-inbox="${id}"]`)?.focus();
 
@@ -86,7 +86,7 @@ export function InboxPage({ client }: { client: KaishaClient }) {
       </header>
       {items.length === 0 ? (
         <div className="muted empty">
-          Nothing needs you. Direct messages, mentions, replies and your issues show up here.
+          Nothing needs you. Direct messages, mentions, replies, email and your issues show up here.
         </div>
       ) : (
         <div className="scroll">

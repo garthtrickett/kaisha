@@ -6,9 +6,10 @@ import { expect, onTestFinished } from "vitest";
 import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
+import type { MailGateway, OutgoingEmail, SendResult } from "../src/email";
 import type { Mail } from "../src/mail";
 import type { Notification } from "../src/push";
-import type { Recorded } from "../src/sync";
+import type { Broadcaster, Recorded } from "../src/sync";
 
 export function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "kaisha-test-"));
@@ -23,16 +24,26 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
   const recorded: Recorded[] = [];
   const mail: Mail[] = [];
   const notified: { to: readonly string[]; notification: Notification }[] = [];
+  const emails: OutgoingEmail[] = [];
+  /** Everyone has a mailbox. `sending.result` is what Gmail answers. */
+  const sending: { result: SendResult } = { result: { status: "sent" } };
+  const mailGateway: MailGateway = {
+    addressOf: () => "me@mail.test",
+    send: async (_userId, email) => (emails.push(email), sending.result),
+    attachment: async (_userId, uid, index) => ({ name: `${uid}-${index}.html`, type: "text/html", content: Buffer.from("<b>") }),
+  };
   const filesDir = tempDir();
+  const live: Broadcaster = {
+    broadcast: (r) => {
+      recorded.push(r);
+      frames.push(r.frame);
+    },
+  };
   const app = createApp({
     db,
-    live: {
-      broadcast: (r) => {
-        recorded.push(r);
-        frames.push(r.frame);
-      },
-    },
+    live,
     notify: (to, notification) => to.length && notified.push({ to, notification }),
+    mail: mailGateway,
     filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",
@@ -67,5 +78,5 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
   const send = (cookie: string, channelId: string, body: string, parentId?: string) =>
     call(cookie, `/api/channels/${channelId}/messages`, { body, parentId, clientId: `c${n++}` });
 
-  return { db, app, frames, recorded, mail, notified, filesDir, login, call, general, send };
+  return { db, live, app, frames, recorded, mail, emails, sending, notified, filesDir, login, call, general, send };
 }

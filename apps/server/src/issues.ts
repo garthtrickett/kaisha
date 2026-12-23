@@ -109,8 +109,8 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
     const saved = recordEvent(db, { type, issue });
     if (!assignee) return [saved];
     const { channelId } = issue;
-    const entry = { userId: assignee, subject: channelId, actorId: actor.id, channelId, threadId: null };
-    return [saved, deliver(db, { ...entry, cause: { kind: "assigned" } })];
+    const about = { actorId: actor.id, channelId, threadId: null, cause: { kind: "assigned" as const } };
+    return [saved, deliver(db, { userId: assignee, subject: channelId, about })];
   }
 
   function announce(recorded: readonly Recorded[], issue: Issue, assignee: string | null, actor: User): void {
