@@ -1,5 +1,5 @@
 import type { Message, Snapshot } from "@kaisha/protocol";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { KaishaClient } from "../src/client";
 import { selectSupportMessages, selectTimeline } from "../src/model";
 
@@ -39,6 +39,10 @@ class FakeSocket {
 
 type Handler = (body: unknown) => Response | Promise<Response>;
 
+// A client left running reconnects during a later test, and its socket would become `FakeSocket.last`.
+const running: KaishaClient[] = [];
+afterEach(() => running.splice(0).forEach((c) => c.stop()));
+
 function client(routes: Record<string, Handler>) {
   let ids = 0;
   const fetchImpl = (async (url: string, init?: RequestInit) => {
@@ -47,13 +51,15 @@ function client(routes: Record<string, Handler>) {
     if (!handler) return new Response(JSON.stringify({ error: key }), { status: 404 });
     return handler(init?.body ? JSON.parse(String(init.body)) : undefined);
   }) as typeof fetch;
-  return new KaishaClient({
+  const c = new KaishaClient({
     wsUrl: "ws://test/ws",
     fetch: fetchImpl,
     WebSocket: FakeSocket as unknown as typeof WebSocket,
     newClientId: () => `client-${ids++}`,
     now: () => 0,
   });
+  running.push(c);
+  return c;
 }
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
