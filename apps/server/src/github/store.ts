@@ -8,20 +8,30 @@ import type { Notification } from "../push";
 import { recordEvent, type Recorded } from "../sync";
 import { afterPush, mainAfter, type NewChange, type Push } from "./rules";
 
-type Row = Omit<CodeChange, "issues" | "by" | "landing"> & { issues: string; pushed_by: string; landing: string | null };
-const toChange = ({ pushed_by, issues, landing, ...r }: Row): CodeChange => ({
+type Row = Omit<CodeChange, "issues" | "by" | "landing" | "isLive"> & { issues: string; pushed_by: string; landing: string | null; is_live: number };
+const toChange = ({ pushed_by, issues, landing, is_live, ...r }: Row): CodeChange => ({
   ...r,
   issues: JSON.parse(issues) as number[],
   by: pushed_by,
+  isLive: is_live === 1,
   landing: landing ? (JSON.parse(landing) as CodeChange["landing"]) : null,
 });
 
-/** What's still worth showing: anything for an issue, and whatever is open. */
+/** What's still worth showing: anything for an issue, and whatever is open or has yet to go live. */
 export const listCode = (db: Db): CodeChange[] =>
-  (db.prepare("SELECT * FROM code_changes WHERE issues != '[]' OR state = 'open' ORDER BY at").all() as Row[]).map(toChange);
+  (
+    db
+      .prepare(
+        `SELECT * FROM code_changes WHERE issues != '[]' OR state = 'open'
+           OR (state = 'landed' AND NOT is_live AND repo IN (SELECT name FROM code_repos WHERE live_sha IS NOT NULL)) ORDER BY at`,
+      )
+      .all() as Row[]
+  ).map(toChange);
 
 const codeIn = (db: Db, repo: string): CodeChange[] =>
   (db.prepare("SELECT * FROM code_changes WHERE repo = ?").all(repo) as Row[]).map(toChange);
+
+export const landedIn = (db: Db, repo: string): CodeChange[] => codeIn(db, repo).filter((c) => c.state === "landed");
 
 export const codeAt = (db: Db, repo: string, sha: string): CodeChange[] => codeIn(db, repo).filter((c) => c.sha === sha && c.state !== "deleted");
 
@@ -34,19 +44,19 @@ export function getChange(db: Db, id: string): CodeChange | null {
 export function saveChange(db: Db, c: NewChange): Recorded {
   const { version } = db
     .prepare(
-      `INSERT INTO code_changes (id, version, repo, branch, sha, title, url, issues, state, checks, pushed_by, at, since, landing)
-       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO code_changes (id, version, repo, branch, sha, title, url, issues, state, checks, pushed_by, at, since, is_live, landing)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET version = version + 1, sha = excluded.sha, title = excluded.title, url = excluded.url,
          issues = excluded.issues, state = excluded.state, checks = excluded.checks, pushed_by = excluded.pushed_by, at = excluded.at,
-         since = excluded.since, landing = excluded.landing
+         since = excluded.since, is_live = excluded.is_live, landing = excluded.landing
        RETURNING version`,
     )
-    .get(c.id, c.repo, c.branch, c.sha, c.title, c.url, JSON.stringify(c.issues), c.state, c.checks, c.by, c.at, c.since, c.landing && JSON.stringify(c.landing)) as { version: number };
+    .get(c.id, c.repo, c.branch, c.sha, c.title, c.url, JSON.stringify(c.issues), c.state, c.checks, c.by, c.at, c.since, c.isLive ? 1 : 0, c.landing && JSON.stringify(c.landing)) as { version: number };
   return recordEvent(db, { type: "code.saved", change: { ...c, version } });
 }
 
-type RepoRow = Omit<CodeRepo, "by"> & { pushed_by: string };
-const toRepo = ({ pushed_by, ...r }: RepoRow): CodeRepo => ({ ...r, by: pushed_by });
+type RepoRow = Omit<CodeRepo, "by" | "live"> & { pushed_by: string; live_sha: string | null; live_at: number | null };
+const toRepo = ({ pushed_by, live_sha, live_at, ...r }: RepoRow): CodeRepo => ({ ...r, by: pushed_by, live: live_sha ? { sha: live_sha, at: live_at! } : null });
 
 export const listRepos = (db: Db): CodeRepo[] => (db.prepare("SELECT * FROM code_repos ORDER BY name").all() as RepoRow[]).map(toRepo);
 
@@ -60,12 +70,13 @@ export const unknownRepos = (db: Db): string[] =>
 export function saveRepo(db: Db, r: Omit<CodeRepo, "version">): Recorded {
   const { version } = db
     .prepare(
-      `INSERT INTO code_repos (name, version, branch, sha, title, pushed_by, at, checks) VALUES (?, 1, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO code_repos (name, version, branch, sha, title, pushed_by, at, checks, live_sha, live_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (name) DO UPDATE SET version = version + 1, branch = excluded.branch, sha = excluded.sha, title = excluded.title,
-         pushed_by = excluded.pushed_by, at = excluded.at, checks = excluded.checks
+         pushed_by = excluded.pushed_by, at = excluded.at, checks = excluded.checks,
+         live_sha = excluded.live_sha, live_at = excluded.live_at
        RETURNING version`,
     )
-    .get(r.name, r.branch, r.sha, r.title, r.by, r.at, r.checks) as { version: number };
+    .get(r.name, r.branch, r.sha, r.title, r.by, r.at, r.checks, r.live?.sha ?? null, r.live?.at ?? null) as { version: number };
   return recordEvent(db, { type: "repo.saved", repo: { ...r, version } });
 }
 
@@ -83,9 +94,10 @@ export function takePush(db: Db, push: Push): readonly Recorded[] {
       });
     const main = mainAfter(push);
     const isOurs = known.length > 0 || changes.length > 0;
-    const isNews = main && isOurs && main.at >= (getRepo(db, main.name)?.at ?? 0) && main.sha !== getRepo(db, main.name)?.sha;
+    const before = getRepo(db, push.repository.full_name);
+    const isNews = main && isOurs && main.at >= (before?.at ?? 0) && main.sha !== before?.sha;
     return [
-      ...(isNews ? [saveRepo(db, main)] : []),
+      ...(isNews ? [saveRepo(db, { ...main, live: before?.live ?? null })] : []),
       ...changes.map((c) => saveChange(db, c)),
       ...changes.filter((c) => c.state === "deleted").flatMap((c) => finishForAll(db, subjectOf(c))),
       ...move(started, ["backlog", "todo"], "in_progress"),

@@ -269,6 +269,7 @@ dialog .mail-form { border: 0; padding: 0; }
 .small .error { font-size: inherit; }
 .code-page { padding: 14px 16px; }
 .code-page section + section { margin-top: 24px; }
+.code-page h3 { margin: 14px 0 0; font-size: 13px; }
 .code-page h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .code-changes .row { flex-wrap: wrap; margin-top: 4px; }
 .code-changes button { flex: none; }

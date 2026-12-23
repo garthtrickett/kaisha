@@ -267,6 +267,34 @@ describe("the main branch", () => {
   });
 });
 
+describe("what's live", () => {
+  it("is what was deployed and everything before it, until it's rolled back", async () => {
+    const { push, call, alice, answers, snapshot, code } = await world();
+    const commit = (sha: string, seconds: number) => ({ sha, commit: { message: sha, author: { name: "Al" }, committer: { date: new Date(seconds * 1000).toISOString() } }, author: null });
+    const deploy = async (...history: ReturnType<typeof commit>[]) => {
+      answers["GET /repos/acme/app/commits"] = history;
+      return call(alice, "/api/github/live", { repo: "acme/app", commit: "HEAD" });
+    };
+    expect((await deploy()).status).toBe(404); // not a repository we use yet
+    await push("main", [{ id: "m1", message: "KAI-1: one" }], { at: 100 });
+    await push("main", [{ id: "m2", message: "KAI-2: two" }], { at: 200 });
+    await push("main", [{ id: "m3", message: "KAI-3: three" }], { at: 300 });
+    const isLive = async () => (await code()).map((c) => c.isLive);
+    expect(await isLive()).toEqual([false, false, false]);
+
+    // m1 is too old to be on the list GitHub gives.
+    expect((await deploy(commit("m2", 200), commit("x", 150))).status).toBe(200);
+    expect(await isLive()).toEqual([true, true, false]);
+    expect((await snapshot()).repos).toMatchObject([{ sha: "m3", live: { sha: "m2" } }]);
+    await deploy(commit("m3", 300), commit("m2", 200), commit("x", 150));
+    expect(await isLive()).toEqual([true, true, true]);
+    await deploy(commit("m1", 100), commit("w", 50));
+    expect(await isLive()).toEqual([true, false, false]);
+    await push("main", [{ id: "m4", message: "More" }]);
+    expect((await snapshot()).repos).toMatchObject([{ sha: "m4", live: { sha: "m1" } }]);
+  });
+});
+
 describe("landing", () => {
   /** kai-1 is pushed, and GitHub says how it compares with the main branch. */
   async function branch({ ahead = 1, behind = 0, mainTested = true } = {}) {

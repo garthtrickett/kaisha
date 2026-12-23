@@ -7,6 +7,7 @@ import {
   DraftRequest,
   EditMessageRequest,
   LandRequest,
+  LiveRequest,
   OpenDmRequest,
   PushSubscriptionRequest,
   RenameRequest,
@@ -114,6 +115,11 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
         about:
           "Lands a branch on the main one: brings it up to date, waits for its tests, merges, deletes it and finishes the issue it's named for. `id` is from the snapshot's `code`. The change it returns is `landed`, or still `open` and lands by itself once its tests pass. If they fail that's called off and you're told. `landing: false` calls it off.",
         body: LandRequest,
+      },
+      {
+        route: "POST /api/github/live",
+        about: "Says which commit of a repository is running for real. Call it whenever you deploy or roll back. The snapshot's `code` then has `isLive` for everything that landed.",
+        body: LiveRequest,
       },
       { route: "POST /api/github/connect", about: "Starts connecting it. Only for people, in the app." },
     ],

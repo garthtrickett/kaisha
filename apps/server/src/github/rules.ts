@@ -91,6 +91,7 @@ export function afterPush(push: Push, known: readonly CodeChange[], isIssue: (n:
     by: push.pusher.name,
     at,
     since: before?.state === "open" ? before.since : at,
+    isLive: false,
     landing: null, // whoever asked hadn't seen this code
   };
   return { changes: [change], started: named.length ? named : issues, finished: [] };
@@ -110,16 +111,24 @@ function afterLanding(push: Push, branch: string, at: number, known: readonly Co
     const issues = unique(issuesIn(c.message)).filter((n) => isIssue(n) && !covered.has(n));
     if (!issues.length || known.some((k) => k.id === id)) return [];
     const by = c.author.username ?? c.author.name;
-    return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at, since: at, landing: null }];
+    return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at, since: at, isLive: false, landing: null }];
   });
   return { changes: [...landed, ...direct], started: [], finished: unique(push.commits.flatMap((c) => issuesFixedIn(c.message))).filter(isIssue) };
 }
 
 /** How a push leaves the main branch, or null if it isn't about that. */
-export function mainAfter(push: Push): Omit<CodeRepo, "version"> | null {
+export function mainAfter(push: Push): Omit<CodeRepo, "version" | "live"> | null {
   const { full_name: name, default_branch: branch, pushed_at } = push.repository;
   if (push.ref !== `refs/heads/${branch}` || push.deleted) return null;
   return { name, branch, sha: push.after, title: firstLine(push.head_commit?.message ?? ""), by: push.pusher.name, at: pushed_at * 1000, checks: "none" };
+}
+
+/**
+ * Whether what landed is part of what's running. `history` is the live commit and those before it, newest first.
+ * It only goes so far back, so what's older than all of it must be in there too.
+ */
+export function isInHistory(change: Pick<CodeChange, "sha" | "at">, history: readonly { sha: string; at: number }[]): boolean {
+  return history.some((c) => c.sha === change.sha) || change.at < history[history.length - 1]!.at;
 }
 
 // --- What tests do ---

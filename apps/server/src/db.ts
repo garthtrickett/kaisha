@@ -325,6 +325,11 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE code_changes ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
   UPDATE code_changes SET since = at;
   `,
+  `
+  ALTER TABLE code_changes ADD COLUMN is_live INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE code_repos ADD COLUMN live_sha TEXT;
+  ALTER TABLE code_repos ADD COLUMN live_at INTEGER;
+  `,
 ];
 
 export function openDb(path: string): Db {

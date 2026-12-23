@@ -36,6 +36,14 @@ fi
 for _ in $(seq 30); do
   if curl -fs http://127.0.0.1:8787/api/health >/dev/null; then
     echo "Live: $(git log -1 --format='%h %s')"
+    # Kaisha shows what has landed but isn't live, so it has to hear what is. The key goes
+    # through a file descriptor to keep it out of the list of running programs.
+    if [ -f ~/.config/kaisha/agent-key ]; then
+      repo=$(git remote get-url origin | sed -E 's#.*github\.com[:/]##; s#\.git$##')
+      curl -fsS -o /dev/null -m 20 -H @<(echo "Authorization: Bearer $(cat ~/.config/kaisha/agent-key)") -H 'content-type: application/json' \
+        -d "{\"repo\":\"$repo\",\"commit\":\"$(git rev-parse HEAD)\"}" http://127.0.0.1:8787/api/github/live ||
+        echo "It's live, but Kaisha couldn't be told so."
+    fi
     exit 0
   fi
   sleep 0.5

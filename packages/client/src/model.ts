@@ -637,6 +637,14 @@ export const selectOpenBranches = (s: State, repo: string): readonly CodeChange[
     .filter((c) => c.repo === repo && c.state === "open")
     .sort((a, b) => a.since - b.since);
 
+/** What landed but isn't running yet, in repositories that say what is. */
+export const selectNotLive = (s: State, repo: string): readonly CodeChange[] =>
+  s.repos[repo]?.live
+    ? Object.values(s.code)
+        .filter((c) => c.repo === repo && c.state === "landed" && !c.isLive)
+        .sort((a, b) => a.at - b.at)
+    : [];
+
 export const selectIsMainBroken = (s: State): boolean => Object.values(s.repos).some((r) => r.checks === "failed");
 
 /** Everything not done yet, latest activity first. */
