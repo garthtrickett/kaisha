@@ -114,6 +114,8 @@ export const CodeChange = z.object({
   at: z.number(),
   /** When it was first pushed. */
   since: z.number().default(0),
+  /** What landed is running for real. Only means something in repositories that say what's live. */
+  isLive: z.boolean().default(false),
   /** Someone asked for it to land. While it's open, it does so once its tests pass. */
   landing: z.object({ by: z.string(), at: z.number() }).nullable().default(null),
 });
@@ -131,6 +133,8 @@ export const CodeRepo = z.object({
   by: z.string(),
   at: z.number(),
   checks: CodeChange.shape.checks,
+  /** The commit that's running for real, once someone has said so. */
+  live: z.object({ sha: z.string(), at: z.number() }).nullable().default(null),
 });
 export type CodeRepo = z.infer<typeof CodeRepo>;
 
@@ -567,6 +571,9 @@ export type GitHubStatus = z.infer<typeof GitHubStatus>;
 
 /** Sets whether a branch should land, so repeating it is harmless. */
 export const LandRequest = z.object({ id: z.string(), landing: z.boolean() });
+/** `commit` can be a branch or a short hash. */
+export const LiveRequest = z.object({ repo: z.string().min(1), commit: z.string().min(1).max(200) });
+export const CodeRepoResponse = z.object({ repo: CodeRepo });
 export const CodeChangeResponse = z.object({ change: CodeChange });
 
 /** What a browser posts to GitHub, as a form, to make the app. */

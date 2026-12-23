@@ -1,4 +1,4 @@
-import { selectCode, selectOpenBranches, selectRepos, type KaishaClient } from "@kaisha/client";
+import { selectCode, selectNotLive, selectOpenBranches, selectRepos, type KaishaClient } from "@kaisha/client";
 import { ISSUE_PREFIX, type CodeChange, type CodeRepo, type GitHubStatus } from "@kaisha/protocol";
 import { Children, useEffect, useState, type ReactNode } from "react";
 import { when } from "./format";
@@ -26,6 +26,8 @@ function Dotted({ children }: { children: ReactNode[] }) {
 
 function ChangeRow({ client, change, children }: { client: KaishaClient; change: CodeChange; children?: ReactNode }) {
   const late = overdue(change);
+  const saysLive = useSelector(client, (s) => s.repos[change.repo]?.live != null);
+  const state = change.state !== "landed" || !saysLive ? STATE[change.state] : change.isLive ? "Live" : "Landed, not live yet";
   return (
     <li>
       <a href={change.url} target="_blank" rel="noreferrer">
@@ -34,7 +36,7 @@ function ChangeRow({ client, change, children }: { client: KaishaClient; change:
       {change.title} {children}
       <div className="muted small">
         <Dotted>
-          {STATE[change.state]}
+          {state}
           {late && <span className="error">{late}</span>}
           {CHECKS[change.checks] && <Checks checks={change.checks} />}
           {change.by}
@@ -82,8 +84,16 @@ export function CodePage({ client }: { client: KaishaClient }) {
   );
 }
 
+const IssueLinks = ({ change }: { change: CodeChange }) =>
+  change.issues.map((n) => (
+    <a key={n} href={issueUrl(n)}>
+      {ISSUE_PREFIX}-{n}{" "}
+    </a>
+  ));
+
 function RepoSection({ client, repo }: { client: KaishaClient; repo: CodeRepo }) {
   const open = useSelector(client, (s) => selectOpenBranches(s, repo.name));
+  const notLive = useSelector(client, (s) => selectNotLive(s, repo.name));
   return (
     <section>
       <h2>{repo.name}</h2>
@@ -102,16 +112,34 @@ function RepoSection({ client, repo }: { client: KaishaClient; repo: CodeRepo })
         <ul className="code-changes">
           {open.map((c) => (
             <ChangeRow key={c.id} client={client} change={c}>
-              {c.issues.map((n) => (
-                <a key={n} href={issueUrl(n)}>
-                  {ISSUE_PREFIX}-{n}{" "}
-                </a>
-              ))}
+              <IssueLinks change={c} />
             </ChangeRow>
           ))}
         </ul>
       ) : (
         <p className="muted">No open branches.</p>
+      )}
+      {repo.live && (
+        <>
+          <h3>{notLive.length ? "Landed, not live yet" : "Everything that landed is live"}</h3>
+          <div className="muted small">
+            <Dotted>
+              {`Live since ${when(repo.live.at)}`}
+              {repo.live.sha !== repo.sha && (
+                <a href={`https://github.com/${repo.name}/compare/${repo.live.sha}...${repo.branch}`} target="_blank" rel="noreferrer">
+                  See what's waiting
+                </a>
+              )}
+            </Dotted>
+          </div>
+          <ul className="code-changes">
+            {notLive.map((c) => (
+              <ChangeRow key={c.id} client={client} change={c}>
+                <IssueLinks change={c} />
+              </ChangeRow>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

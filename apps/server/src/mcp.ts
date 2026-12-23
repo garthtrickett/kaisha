@@ -8,6 +8,7 @@ import {
   AgentAccess,
   ChannelResponse,
   CodeChangeResponse,
+  CodeRepoResponse,
   ConversationResponse,
   DraftRequest,
   InboxItemResponse,
@@ -112,19 +113,26 @@ function messageLine(s: Snapshot, m: Message): string {
   return `[${time(m.createdAt)}] ${nameOf(s, m.authorId)}: ${m.deletedAt ? "(deleted)" : m.body}${files} (id ${m.id}${replies})`;
 }
 
-const codeLine = (c: CodeChange): string =>
-  `${c.state === "landed" ? "Landed" : c.state === "deleted" ? "Deleted" : "In progress"}, ${c.checks === "none" ? "no test results" : `tests ${c.checks}`}${c.state === "open" && c.landing ? ", lands once they pass" : ""}: ${c.branch} in ${c.repo}, "${c.title}" by ${c.by} (${c.url})`;
+/** Landed, in a repository that says what's live, and not part of that. */
+const isWaiting = (s: Snapshot, c: CodeChange): boolean => c.state === "landed" && !c.isLive && s.repos.some((r) => r.name === c.repo && r.live !== null);
+
+const codeLine = (s: Snapshot, c: CodeChange): string =>
+  `${c.state === "landed" ? (c.isLive ? "Live" : isWaiting(s, c) ? "Landed but not live yet" : "Landed") : c.state === "deleted" ? "Deleted" : "In progress"}, ${c.checks === "none" ? "no test results" : `tests ${c.checks}`}${c.state === "open" && c.landing ? ", lands once they pass" : ""}: ${c.branch} in ${c.repo}, "${c.title}" by ${c.by} (${c.url})`;
 
 const DAY_MS = 24 * 60 * 60_000;
+
+const forIssues = (c: CodeChange): string => (c.issues.length ? ` for ${c.issues.map((n) => `${ISSUE_PREFIX}-${n}`).join(", ")}` : "");
 
 function repoText(s: Snapshot, r: CodeRepo, now: number): string {
   const open = s.code.filter((c) => c.repo === r.name && c.state === "open").sort((a, b) => a.since - b.since);
   const lines = open.map((c) => {
     const days = Math.floor((now - c.since) / DAY_MS);
-    return `- ${days > 0 ? `OPEN ${days} ${days === 1 ? "DAY" : "DAYS"}. ` : ""}${codeLine(c)}${c.issues.length ? ` for ${c.issues.map((n) => `${ISSUE_PREFIX}-${n}`).join(", ")}` : ""}`;
+    return `- ${days > 0 ? `OPEN ${days} ${days === 1 ? "DAY" : "DAYS"}. ` : ""}${codeLine(s, c)}${forIssues(c)}`;
   });
   const main = `${r.branch}: ${r.checks === "failed" ? "BROKEN" : r.checks === "none" ? "no test results" : `tests ${r.checks}`}, latest "${r.title}" by ${r.by} (${time(r.at)})`;
-  return `${r.name}\n${main}\nOpen branches:\n${listOr(lines, "None.")}`;
+  const waiting = s.code.filter((c) => c.repo === r.name && isWaiting(s, c)).map((c) => `- ${c.branch}, "${c.title}"${forIssues(c)}`);
+  const live = r.live && `\nLive: ${r.live.sha.slice(0, 7)}${r.live.sha === r.sha ? ", the latest" : ""}, since ${time(r.live.at)}\nLanded but not live:\n${listOr(waiting, "None.")}`;
+  return `${r.name}\n${main}\nOpen branches:\n${listOr(lines, "None.")}${live ?? ""}`;
 }
 
 /** The item with when it last changed, so finishing it never hides something newer. */
@@ -274,7 +282,7 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
       const opened = `Opened by ${nameOf(s, found.creatorId)} on ${time(found.createdAt)}, last changed ${time(found.updatedAt)}`;
       const code = s.code.filter((c) => c.issues.includes(found.number));
       const comments = listOr(messages.map((m) => messageLine(s, m)), "None.");
-      return say(`${saved(found)}\n${opened}\n\n${found.description || "(no description)"}${code.length ? `\n\nCode:\n${code.map(codeLine).join("\n")}` : ""}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
+      return say(`${saved(found)}\n${opened}\n\n${found.description || "(no description)"}${code.length ? `\n\nCode:\n${code.map((c) => codeLine(s, c)).join("\n")}` : ""}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
     },
   );
 
@@ -340,6 +348,19 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
           ? `Landed ${change.branch} on the main branch of ${change.repo}, and deleted it. Fetch before you go on.`
           : `${change.branch} is up to date and lands by itself once its tests pass. If they fail that's called off and you're told: check with get_issue in a few minutes.`,
       );
+    },
+  );
+
+  server.registerTool(
+    "mark_live",
+    {
+      description: "Says which commit of a repository is running for real. Use it right after you deploy or roll back, unless the deploy script does. It deploys nothing itself.",
+      inputSchema: z.object({ repo: z.string().describe('"owner/name"'), commit: z.string().describe("The commit that was deployed") }),
+      annotations: { ...WRITES, idempotentHint: true },
+    },
+    async ({ repo: name, commit }) => {
+      const { repo } = await call("/api/github/live", CodeRepoResponse, "POST", { repo: name, commit });
+      return say(`Noted: ${repo.live!.sha.slice(0, 7)} is live in ${repo.name}${repo.live!.sha === repo.sha ? ", the latest" : ". That isn't the latest: see list_code"}.`);
     },
   );
 

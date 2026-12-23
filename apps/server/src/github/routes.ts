@@ -4,7 +4,7 @@
  * on GitHub; we keep only which branch or commit belongs to which issue.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { LandRequest, type GitHubSetup, type GitHubStatus } from "@kaisha/protocol";
+import { LandRequest, LiveRequest, type GitHubSetup, type GitHubStatus } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthedEnv } from "../auth";
@@ -15,8 +15,8 @@ import type { Notify } from "../push";
 import type { Broadcaster } from "../sync";
 import { getApp, GitHubError, saveApp, type Delivery, type GitHub } from "./api";
 import { advance } from "./land";
-import { Push, resultOf } from "./rules";
-import { codeAt, getChange, getRepo, saveChange, saveRepo, takeChecks, takeMainChecks, takePush, unknownRepos, type Effects } from "./store";
+import { isInHistory, Push, resultOf } from "./rules";
+import { codeAt, getChange, getRepo, landedIn, saveChange, saveRepo, takeChecks, takeMainChecks, takePush, unknownRepos, type Effects } from "./store";
 
 export interface GitHubDeps {
   db: Db;
@@ -153,6 +153,30 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
       });
     })
 
+    /** Told by whoever deploys. It may be older than what was live before: that's how a rollback looks. */
+    .post("/live", async (c) => {
+      const { repo: name, commit } = await parseBody(c, LiveRequest);
+      const app = getApp(db);
+      const known = getRepo(db, name);
+      if (!app || !known) throw new HttpError(404, `${name} isn't a repository the team works in. GET /api/snapshot lists them in \`repos\`.`);
+      return inTurn(async () => {
+        const history = await (await github.repo(app, name)).history(commit).catch((err: unknown) => {
+          console.error(err);
+          throw new HttpError(502, `GitHub couldn't find ${commit} in ${name}. Has it been pushed?`);
+        });
+        const live = { sha: history[0]!.sha, at: Date.now() };
+        const recorded = transaction(db, () => [
+          saveRepo(db, { ...getRepo(db, name)!, live }),
+          ...landedIn(db, name)
+            .map((change) => ({ change, isLive: isInHistory(change, history) }))
+            .filter(({ change, isLive }) => change.isLive !== isLive)
+            .map(({ change, isLive }) => saveChange(db, { ...change, isLive })),
+        ]);
+        apply({ recorded, told: [] });
+        return c.json({ repo: getRepo(db, name) });
+      });
+    })
+
     .post("/connect", (c) => {
       if (c.get("user").agentOf) throw new HttpError(403, "Only people can connect GitHub, in Kaisha's settings");
       const state = newToken();
@@ -182,7 +206,7 @@ async function meetRepos({ db, live, github }: Pick<GitHubDeps, "db" | "live" | 
     const branch = await repo.mainBranch();
     const [commit, runs] = await Promise.all([repo.commit(branch), repo.checkRuns(`heads/${branch}`)]);
     if (getRepo(db, name)) continue; // a push told us meanwhile
-    live.broadcast(transaction(db, () => saveRepo(db, { name, branch, ...commit, checks: resultOf(runs) })));
+    live.broadcast(transaction(db, () => saveRepo(db, { name, branch, ...commit, checks: resultOf(runs), live: null })));
   }
 }
 

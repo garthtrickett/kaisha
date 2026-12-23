@@ -38,6 +38,18 @@ export class GitHubError extends Error {
 const Delivery = z.object({ id: z.number(), guid: z.string(), event: z.string(), status_code: z.number(), delivered_at: z.string() });
 export type Delivery = z.infer<typeof Delivery>;
 
+const Commit = z.object({
+  sha: z.string(),
+  commit: z.object({ message: z.string(), author: z.object({ name: z.string() }), committer: z.object({ date: z.string() }) }),
+  author: z.object({ login: z.string() }).nullable(),
+});
+const toCommit = ({ sha, commit, author }: z.infer<typeof Commit>) => ({
+  sha,
+  title: firstLine(commit.message),
+  by: author?.login ?? commit.author.name,
+  at: Date.parse(commit.committer.date),
+});
+
 function appToken({ client_id, pem }: App, now: number): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   // A minute back, in case our clocks differ.
@@ -95,15 +107,9 @@ export function createGitHub(fetchImpl: typeof fetch) {
       return {
         mainBranch: async () => (await at("", z.object({ default_branch: z.string() }))).default_branch,
         /** A branch's or commit's own details. */
-        commit: async (ref: string) => {
-          const Commit = z.object({
-            sha: z.string(),
-            commit: z.object({ message: z.string(), author: z.object({ name: z.string() }), committer: z.object({ date: z.string() }) }),
-            author: z.object({ login: z.string() }).nullable(),
-          });
-          const { sha, commit, author } = await at(`/commits/${inPath(ref)}`, Commit);
-          return { sha, title: firstLine(commit.message), by: author?.login ?? commit.author.name, at: Date.parse(commit.committer.date) };
-        },
+        commit: async (ref: string) => toCommit(await at(`/commits/${inPath(ref)}`, Commit)),
+        /** A commit and those before it, newest first. */
+        history: async (ref: string) => (await at(`/commits?per_page=100&sha=${encodeURIComponent(ref)}`, z.array(Commit))).map(toCommit),
         /** `ref` is a commit, or "heads/<branch>". */
         checkRuns: async (ref: string) => (await at(`/commits/${inPath(ref)}/check-runs?per_page=100`, z.object({ check_runs: z.array(CheckRun) }))).check_runs,
         head: async (branch: string) => (await at(`/git/ref/heads/${inPath(branch)}`, z.object({ object: z.object({ sha: z.string() }) }))).object.sha,

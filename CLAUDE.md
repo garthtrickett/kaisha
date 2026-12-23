@@ -164,7 +164,9 @@ npm run check      # typecheck, tests and build, in parallel
 
 ## Deploying
 
-`deploy/deploy.sh` puts the latest pushed `main` live at https://kaisha.work. It
+Work on a branch named after its issue and land it with Kaisha's `land_branch`
+tool, not by pushing to `main`. Then `deploy/deploy.sh` puts the latest pushed `main` live at https://kaisha.work. It
+also tells Kaisha which commit is live. It
 runs from its own checkout in `~/.local/share/kaisha/app`, so work in this
 directory never affects the live app. Data is in `~/.local/share/kaisha/data`,
 settings in `~/.config/kaisha/env`, daily backups in `~/backups/kaisha`.
