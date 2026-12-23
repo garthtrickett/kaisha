@@ -1,10 +1,13 @@
 /** Resources slice: the team's documents, in Markdown. */
-import { CreateResourceRequest, UpdateResourceRequest, type Resource, type User } from "@kaisha/protocol";
+import { CreateResourceRequest, UpdateResourceRequest, lineNaming, namedInMarkdown, newlyNamed, type Resource, type User } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { listUsers, type AuthedEnv } from "./auth";
+import { activeUsers, getUser, listUsers, type AuthedEnv } from "./auth";
 import { transaction, type Db } from "./db";
 import { HttpError, parseBody } from "./http";
 import { newId } from "./id";
+import { deliver, finishForAll } from "./inbox";
+import { withNames } from "./names";
+import { excerpt, type Notify } from "./push";
 import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 
 /** As stored: with the version that last changed its body. */
@@ -63,10 +66,57 @@ function save(db: Db, r: Stored): Recorded {
   return recordEvent(db, { type: "resource.saved", resource: toResource(r) });
 }
 
+/** Call inside the transaction that saves a new body. Remembers who it names, to tell them later. */
+function rememberNamed(db: Db, before: string, { id, body, editorId }: Stored): void {
+  const users = activeUsers(db);
+  for (const userId of newlyNamed(before, body, users, editorId)) {
+    db.prepare("INSERT INTO resource_mentions (resource_id, user_id, by_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(id, userId, editorId);
+  }
+  // A name can be there for a moment only, like "@bo" on the way to "@bob".
+  const named = namedInMarkdown(body, users);
+  for (const { userId } of toTell(db, id)) {
+    if (!named.includes(userId)) db.prepare("DELETE FROM resource_mentions WHERE resource_id = ? AND user_id = ?").run(id, userId);
+  }
+}
+
+const toTell = (db: Db, id: string) =>
+  db.prepare("SELECT user_id AS userId, by_id AS byId FROM resource_mentions WHERE resource_id = ? AND told = 0").all(id) as { userId: string; byId: string }[];
+
 /** Agents read what others write, so they can be talked into things: what people wrote is safe from them. */
 export const mayRemove = (user: User, resource: Resource): boolean => user.agentOf === null || resource.creatorId === user.id;
 
-export function resourceRoutes({ db, live }: { db: Db; live: Broadcaster }) {
+/** Text is saved while it's being typed, so whoever is named hears of it once nothing has changed for this long. */
+export const QUIET_MS = 60_000;
+
+export function resourceRoutes({ db, live, notify }: { db: Db; live: Broadcaster; notify: Notify }) {
+  const timers = new Map<string, NodeJS.Timeout>();
+
+  function tellSoon(id: string): void {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    if (toTell(db, id).length) timers.set(id, setTimeout(tellNamed, QUIET_MS, id).unref());
+  }
+
+  function tellNamed(id: string): void {
+    timers.delete(id);
+    const [resource, told] = [getStored(db, id), toTell(db, id)];
+    if (!resource) return;
+    const recorded = transaction(db, () => {
+      db.prepare("UPDATE resource_mentions SET told = 1 WHERE resource_id = ?").run(id);
+      return told.map(({ userId, byId }) => deliver(db, { userId, subject: id, about: { actorId: byId, cause: { kind: "resource", resourceId: id } } }));
+    });
+    recorded.forEach((r) => live.broadcast(r));
+    for (const { userId, byId } of told) {
+      const body = excerpt(withNames(db, lineNaming(resource.body, getUser(db, userId)!)));
+      notify([userId], { title: `${getUser(db, byId)!.name} mentioned you in ${resource.title}`, body, url: `/#/resources/${id}`, tag: id });
+    }
+  }
+
+  // Whoever was still to be told when the server stopped.
+  const waiting = db.prepare("SELECT DISTINCT resource_id AS id FROM resource_mentions WHERE told = 0").all() as { id: string }[];
+  for (const { id } of waiting) tellSoon(id);
+
+
   function need(id: string): Stored {
     const found = getStored(db, id);
     if (!found) throw new HttpError(404, "This resource doesn't exist any more");
@@ -78,7 +128,13 @@ export function resourceRoutes({ db, live }: { db: Db; live: Broadcaster }) {
       const { title, body } = await parseBody(c, CreateResourceRequest);
       const [me, now] = [c.get("user").id, Date.now()];
       const resource: Stored = { id: newId(), version: 1, title, body, bodyVersion: 1, creatorId: me, editorId: me, createdAt: now, updatedAt: now };
-      live.broadcast(transaction(db, () => save(db, resource)));
+      const recorded = transaction(db, () => {
+        const saved = save(db, resource);
+        rememberNamed(db, "", resource);
+        return saved;
+      });
+      live.broadcast(recorded);
+      tellSoon(resource.id);
       return c.json({ resource: toResource(resource) }, 201);
     })
 
@@ -102,7 +158,13 @@ export function resourceRoutes({ db, live }: { db: Db; live: Broadcaster }) {
         editorId: c.get("user").id,
         updatedAt: Date.now(),
       };
-      live.broadcast(transaction(db, () => save(db, resource)));
+      const recorded = transaction(db, () => {
+        const saved = save(db, resource);
+        if (isNewBody) rememberNamed(db, before.body, resource);
+        return saved;
+      });
+      live.broadcast(recorded);
+      if (isNewBody) tellSoon(resource.id);
       return c.json({ resource: toResource(resource) });
     })
 
@@ -113,9 +175,9 @@ export function resourceRoutes({ db, live }: { db: Db; live: Broadcaster }) {
       const recorded = transaction(db, () => {
         db.prepare("DELETE FROM resources WHERE id = ?").run(resource.id);
         forgetEvents(db, resource.id);
-        return recordEvent(db, { type: "resource.removed", resourceId: resource.id });
+        return [recordEvent(db, { type: "resource.removed", resourceId: resource.id }), ...finishForAll(db, resource.id)];
       });
-      live.broadcast(recorded);
+      recorded.forEach((r) => live.broadcast(r));
       return c.json({ ok: true });
     });
 }

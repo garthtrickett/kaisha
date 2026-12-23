@@ -211,9 +211,20 @@ export const TeamInboxItem = z.object({
       messageId: z.string(),
     }),
     z.object({ kind: z.literal("assigned") }),
+    /** In the description of an issue. */
+    z.object({ kind: z.literal("named") }),
   ]),
 });
 export type TeamInboxItem = z.infer<typeof TeamInboxItem>;
+
+/** Someone named them in a resource. */
+export const ResourceInboxItem = z.object({
+  ...inboxItem,
+  /** Who did. */
+  actorId: z.string(),
+  cause: z.object({ kind: z.literal("resource"), resourceId: z.string() }),
+});
+export type ResourceInboxItem = z.infer<typeof ResourceInboxItem>;
 
 export const EmailInboxItem = z.object({
   ...inboxItem,
@@ -268,7 +279,7 @@ export const MainInboxItem = z.object({
 });
 export type MainInboxItem = z.infer<typeof MainInboxItem>;
 
-export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem, CodeInboxItem, MainInboxItem]);
+export const InboxItem = z.union([TeamInboxItem, ResourceInboxItem, EmailInboxItem, SupportInboxItem, CodeInboxItem, MainInboxItem]);
 export type InboxItem = z.infer<typeof InboxItem>;
 
 export const MailAddress = z.object({ name: z.string(), address: z.string() });
@@ -702,6 +713,24 @@ export const MENTION = /(?<![\p{L}\p{N}._-])@([\p{L}\p{N}](?:[\p{L}\p{N}._-]*[\p
 export function mentionedUserIds(body: string, users: readonly User[]): string[] {
   const names = new Set([...body.matchAll(MENTION)].map((m) => m[1]!.toLowerCase()));
   return users.filter((u) => names.has(u.name.toLowerCase())).map((u) => u.id);
+}
+
+const CODE_BLOCK = /```[\s\S]*?(?:```|$)/g;
+
+/** Ids of whom a Markdown text names. In code, an @ is just an @. */
+export const namedInMarkdown = (text: string, users: readonly User[]): readonly string[] =>
+  mentionedUserIds(text.replace(CODE_BLOCK, "").replace(/`[^`\n]+`/g, ""), users);
+
+/** Who a change to a Markdown text names that it didn't before, other than whoever made it. */
+export function newlyNamed(before: string, after: string, users: readonly User[], actorId: string): readonly string[] {
+  const already = namedInMarkdown(before, users);
+  return namedInMarkdown(after, users).filter((id) => id !== actorId && !already.includes(id));
+}
+
+/** The first line that names someone, without what makes it a heading or a list item. Empty if none does. */
+export function lineNaming(text: string, user: User): string {
+  const line = text.replace(CODE_BLOCK, "").split("\n").find((l) => namedInMarkdown(l, [user]).length > 0) ?? "";
+  return line.replace(/^\s*(?:(?:#+|>|[-*+]|\d+\.)\s+)*(?:\[[ xX]\]\s+)?/, "").trim();
 }
 
 /** Numbers of the issues a text names. */

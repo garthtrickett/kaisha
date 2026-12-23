@@ -18,6 +18,7 @@ const isPerson = (s: Snapshot, userId: string): boolean => s.users.some((u) => u
 export async function handle(deps: Deps, item: InboxItem): Promise<void> {
   const s = await deps.api.snapshot();
   if ("channelId" in item) await handleTeam(deps, s, item);
+  // Named in a resource: that's to know about, and there's nowhere to answer.
   else if (item.cause.kind === "support") await handleSupport(deps, s, item, item.cause.conversationId);
   await deps.api.mark(item, "done");
 }
@@ -129,7 +130,7 @@ async function handleTeam({ api, think, knowledge }: Deps, s: Snapshot, item: Te
     issuesNamed(s, messages, issue).map(async (i) => ({ issue: i, comments: await api.recent(i.channelId, RECENT) })),
   );
   const pictures = await look(api, picturesIn([...named.flatMap((n) => n.comments), ...messages]));
-  const decision = await think(teamTask(s, knowledge, { place: name, assigned: cause.kind === "assigned", issue, messages, named, pictures }));
+  const decision = await think(teamTask(s, knowledge, { place: name, why: cause.kind, issue, messages, named, pictures }));
   const results: string[] = [];
   // Changes first: repeating them after a failure is harmless, while opening an issue again isn't.
   for (const [n, change] of decision.issueChanges.entries()) results.push(await changeIssue(api, s, change, clientIdFor(item, `c${n}`)));

@@ -248,6 +248,13 @@ describe("inbox", () => {
     expect(reads(present(looking, { type: "focus", focused: false }))).toEqual([]);
   });
 
+  it("reads an item about a resource when that's opened", () => {
+    const named: InboxItem = { id: "i2", version: 1, state: "unread", at: 7, actorId: "bob", cause: { kind: "resource", resourceId: "d1" } };
+    const s = run({ type: "snapshot", snapshot }, { type: "status", status: "online" }, { type: "focus", focused: true }, got(11, named));
+    expect(reads(s)).toEqual([]);
+    expect(reads(present(s, { type: "resource.opened", resourceId: "d1" }))).toEqual([{ kind: "read-item", itemId: "i2", at: 7 }]);
+  });
+
   it("reads a thread item only once its thread is open", () => {
     const s = run(...ready, got(11, item({ channelId: "c1", threadId: "a1" })));
     expect(reads(s)).toEqual([]);

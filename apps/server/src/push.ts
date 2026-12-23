@@ -7,6 +7,9 @@ import type { Db } from "./db";
 import { parseBody } from "./http";
 
 export type Notification = Readonly<{ title: string; body: string; url: string; tag: string }>;
+/** The start of a text, as long as phones show. */
+export const excerpt = (text: string): string => (text.length > 200 ? `${text.slice(0, 199)}…` : text);
+
 /** Fire and forget: a failed notification never fails the action that caused it. */
 export type Notify = (userIds: readonly string[], notification: Notification) => void;
 

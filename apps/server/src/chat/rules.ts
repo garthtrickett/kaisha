@@ -1,6 +1,7 @@
 /** Pure chat decisions. */
 import { ISSUE_PREFIX, wordsOf, type Message, type MessagePage } from "@kaisha/protocol";
 import type { InboxEntry } from "../inbox";
+import { excerpt } from "../push";
 
 /** Why `parent` can't take a reply in `channelId`, or null if it can. */
 export function replyProblem(parent: Message | null, channelId: string): string | null {
@@ -84,7 +85,7 @@ export function notificationFor(message: Message, authorName: string, place: Pla
   const body = readable(wordsOf(message));
   return {
     title,
-    body: body.length > 200 ? `${body.slice(0, 199)}…` : body,
+    body: excerpt(body),
     url: place.kind === "issue" ? `/#/i/${issueNumberOf(place)}` : `/#/c/${place.id}`,
     tag: place.id,
   };

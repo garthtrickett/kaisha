@@ -233,4 +233,15 @@ describe("the agent on duty", () => {
     const { messages } = await (await call(alice, `${at}/messages`)).json();
     expect(messages.at(-1)).toMatchObject({ kind: "note", body: expect.stringContaining("needs one of you") });
   });
+
+  it("hears when an issue's description names it", async () => {
+    const { alice, call, mind, tasks, work, inbox } = await office();
+    const { issue } = await (await call(alice, "/api/issues", { title: "Ring twice", description: "@helper knows more" })).json();
+    mind.decision = { ...NOTHING, message: "It should ring once." };
+    await work();
+    expect(tasks[0]!.prompt).toContain("Someone just named you in this issue's description");
+    const { messages } = await (await call(alice, `/api/channels/${issue.channelId}/messages`)).json();
+    expect(messages).toMatchObject([{ body: "It should ring once." }]);
+    expect(await inbox()).toEqual([]);
+  });
 });

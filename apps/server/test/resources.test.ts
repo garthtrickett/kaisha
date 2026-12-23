@@ -1,5 +1,6 @@
 import type { Resource, Snapshot } from "@kaisha/protocol";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QUIET_MS, resourceRoutes } from "../src/resources";
 import { setup } from "./helpers";
 
 async function world() {
@@ -80,5 +81,84 @@ describe("resources", () => {
     expect(await of(`company:${company.id}`)).toEqual(["resource"]);
     expect(await of("KAI-1")).toEqual(["resource"]);
     expect((await of(`resource:${plan.id}`)).sort()).toEqual(["issue", "message"]);
+  });
+});
+
+describe("being named in a resource", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  async function writing() {
+    const t = await world();
+    const { users } = (await (await t.call(t.alice, "/api/snapshot")).json()) as Snapshot;
+    const idOf = (name: string) => users.find((u) => u.name === name)!.id;
+    const inbox = async (who: string) => ((await (await t.call(who, "/api/snapshot")).json()) as Snapshot).inbox.items;
+    /** Each save builds on the last. */
+    const write = async (who: string, id: string, body: string) => {
+      const { version } = (await t.listed()).find((r) => r.id === id)!;
+      expect((await t.patch(who, id, { text: { body, basedOn: version } })).status).toBe(200);
+    };
+    return { ...t, idOf, inbox, write, titles: () => t.notified.map((n) => n.notification.title) };
+  }
+
+  it("is told once, when the writing has stopped", async () => {
+    const { alice, bob, create, write, inbox, idOf, notified, patch } = await writing();
+    const { id } = await create("Plan", "Hello");
+    await write(alice, id, "Hello\n- @bob");
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    await write(alice, id, "Hello\n- @bob checks this");
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    expect(notified).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(notified).toEqual([{ to: [idOf("bob")], notification: { title: "alice mentioned you in Plan", body: "@bob checks this", url: `/#/resources/${id}`, tag: id } }]);
+    expect(await inbox(bob)).toMatchObject([{ actorId: idOf("alice"), state: "unread", cause: { kind: "resource", resourceId: id } }]);
+    // Neither more text, a new title, nor taking the name out and putting it back repeats it.
+    for (const body of ["@bob checks this today", "", "@bob again"]) await write(alice, id, body);
+    await patch(alice, id, { title: "The plan" });
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(notified.length).toBe(1);
+  });
+
+  it("isn't told of a name that was only there on the way to another, or of their own", async () => {
+    const { login, alice, create, write, titles, notified } = await writing();
+    await login("bob-junior");
+    const { id } = await create("Plan");
+    await write(alice, id, "@bob");
+    await write(alice, id, "@bob-junior, @alice and `@bob`");
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(titles()).toEqual(["alice mentioned you in Plan"]);
+    expect(notified[0]!.to.length).toBe(1);
+  });
+
+  it("knows who named whom when several write", async () => {
+    const { alice, bob, create, write, titles } = await writing();
+    const { id } = await create("Plan", "By @alice");
+    await write(alice, id, "By @alice and @bob");
+    await write(bob, id, "By @alice and @bob, done");
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(titles()).toEqual(["alice mentioned you in Plan"]); // alice named herself
+  });
+
+  it("is still told after a restart", async () => {
+    const { create, db, live, notified } = await writing();
+    await create("Plan", "@bob");
+    vi.clearAllTimers();
+    const told: string[] = [];
+    resourceRoutes({ db, live, notify: (_to, n) => void told.push(n.title) });
+    vi.advanceTimersByTime(QUIET_MS);
+    expect([told, notified]).toEqual([["alice mentioned you in Plan"], []]);
+  });
+
+  it("has nothing left to see once it's deleted", async () => {
+    const { alice, bob, create, call, inbox, notified } = await writing();
+    const [told, untold] = [await create("One", "@bob"), await create("Two")];
+    vi.advanceTimersByTime(QUIET_MS);
+    expect((await inbox(bob)).length).toBe(1);
+    await call(alice, `/api/resources/${told.id}`, undefined, "DELETE");
+    expect(await inbox(bob)).toEqual([]);
+    await call(alice, `/api/resources/${untold.id}`, { text: { body: "@bob", basedOn: 1 } }, "PATCH");
+    await call(alice, `/api/resources/${untold.id}`, undefined, "DELETE");
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(notified.length).toBe(1);
   });
 });
