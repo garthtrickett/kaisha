@@ -4,7 +4,7 @@ import { KaishaClient } from "../src/client";
 import { selectTimeline } from "../src/model";
 
 const me = { id: "me", name: "me", createdAt: 0 };
-const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", createdAt: 0 }], seq: 0 };
+const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, seq: 0 };
 
 const msg = (id: string, over: Partial<Message> = {}): Message => ({
   id,
@@ -14,8 +14,13 @@ const msg = (id: string, over: Partial<Message> = {}): Message => ({
   parentId: null,
   clientId: null,
   replyCount: 0,
+  version: 1,
+  mentions: [],
+  reactions: [],
+  attachments: [],
   createdAt: 0,
   editedAt: null,
+  deletedAt: null,
   ...over,
 });
 
@@ -168,5 +173,68 @@ describe("KaishaClient", () => {
     await tick();
     await tick();
     expect(c.getState().outbox[0]).toMatchObject({ state: "failed", error: "Channel not found" });
+  });
+
+  it("lets the user retry a rejected send", async () => {
+    let ok = false;
+    const c = client({
+      "GET /api/snapshot": () => json(snapshot),
+      "POST /api/channels/c1/messages": (body) =>
+        ok
+          ? json({ message: msg("m1", { clientId: (body as { clientId: string }).clientId }) }, 201)
+          : json({ error: "nope" }, 400),
+    });
+    await online(c);
+    c.sendMessage("c1", "hi");
+    await tick();
+    await tick();
+    ok = true;
+    c.retrySend("client-0");
+    await tick();
+    await tick();
+    expect(c.getState().outbox).toEqual([]);
+  });
+
+  it("undoes a refused change and says why", async () => {
+    const c = client({
+      "GET /api/snapshot": () => json(snapshot),
+      "GET /api/channels/c1/messages": () => json({ messages: [msg("a1")], hasMore: false }),
+      "PATCH /api/messages/a1": () => json({ error: "Only the author can change a message" }, 403),
+    });
+    await online(c);
+    c.openChannel("c1");
+    await tick();
+    c.editMessage("a1", "changed");
+    expect(selectTimeline(c.getState(), "c1")[0]!.body).toBe("changed");
+    await tick();
+    await tick();
+    expect(selectTimeline(c.getState(), "c1")[0]!.body).toBe("a1");
+    expect(c.getState().notice).toMatch(/Only the author/);
+  });
+
+  it("loads history back to a linked message and opens its thread", async () => {
+    const pages = [
+      { messages: [msg("m5"), msg("m6")], hasMore: true },
+      { messages: [msg("m3"), msg("m4")], hasMore: true },
+      { messages: [msg("m1"), msg("m2")], hasMore: false },
+    ];
+    const c = client({
+      "GET /api/snapshot": () => json(snapshot),
+      "GET /api/messages/m9": () => json({ message: msg("m9", { parentId: "m3" }) }),
+      "GET /api/channels/c1/messages": () => json(pages.shift()),
+    });
+    await online(c);
+    await c.showMessage("c1", "m9");
+    expect(c.getState()).toMatchObject({ activeChannelId: "c1", openThreadId: "m3", targetId: "m9" });
+    expect(c.getState().timelines.c1!.ids).toEqual(["m3", "m4", "m5", "m6"]);
+  });
+
+  it("refuses malformed responses", async () => {
+    const c = client({
+      "GET /api/snapshot": () => json(snapshot),
+      "POST /api/channels": () => json({ channel: { id: 5 } }, 201),
+    });
+    await online(c);
+    await expect(c.createChannel("x")).rejects.toThrow(/unexpected/);
   });
 });

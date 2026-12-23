@@ -26,6 +26,7 @@ const { port } = await startServer({
   appUrl,
   allowedEmails,
   devLogin,
+  filesDir: resolve(process.env.KAISHA_FILES ?? resolve(dirname(dbPath), "files")),
   sendMail: createMailer(process.env.KAISHA_SMTP_URL, process.env.KAISHA_MAIL_FROM ?? "Kaisha <kaisha@localhost>"),
   webDist: resolve(here, "../../web/dist"),
 });

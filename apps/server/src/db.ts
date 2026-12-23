@@ -48,6 +48,80 @@ const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  `
+  -- Who may see an event: a JSON array of user ids, or NULL for everyone.
+  ALTER TABLE events ADD COLUMN audience TEXT;
+
+  ALTER TABLE channels ADD COLUMN kind TEXT NOT NULL DEFAULT 'channel'
+    CHECK (kind IN ('channel', 'dm', 'issue'));
+  -- JSON array of user ids for DMs, NULL when open to everyone. Never changes.
+  ALTER TABLE channels ADD COLUMN members TEXT;
+  -- JSON array of user ids notified about every message.
+  ALTER TABLE channels ADD COLUMN watchers TEXT NOT NULL DEFAULT '[]';
+
+  ALTER TABLE messages ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+  CREATE INDEX messages_channel ON messages(channel_id, id);
+
+  CREATE TABLE reactions (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (message_id, emoji, user_id)
+  );
+  CREATE TABLE files (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    uploader_id TEXT NOT NULL REFERENCES users(id),
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX files_message ON files(message_id);
+  CREATE TABLE channel_reads (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    last_read_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, channel_id)
+  );
+
+  CREATE VIRTUAL TABLE message_search USING fts5(id UNINDEXED, body, tokenize = 'porter unicode61');
+  INSERT INTO message_search (id, body) SELECT id, body FROM messages;
+  CREATE TRIGGER messages_search_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO message_search (id, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER messages_search_update AFTER UPDATE OF body ON messages BEGIN
+    UPDATE message_search SET body = new.body WHERE id = old.id;
+  END;
+
+  CREATE TABLE issues (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    number INTEGER NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    assignee_id TEXT REFERENCES users(id),
+    labels TEXT NOT NULL,
+    creator_id TEXT NOT NULL REFERENCES users(id),
+    channel_id TEXT NOT NULL UNIQUE REFERENCES channels(id),
+    source TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    keys TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

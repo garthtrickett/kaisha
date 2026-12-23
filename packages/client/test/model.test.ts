@@ -1,11 +1,14 @@
-import type { Message, Snapshot } from "@kaisha/protocol";
+import type { Issue, Message, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import {
   initialState,
   nextActions,
   present,
+  selectAttention,
+  selectIssue,
   selectThread,
   selectTimeline,
+  type Change,
   type PendingMessage,
   type Proposal,
   type State,
@@ -17,9 +20,11 @@ const snapshot: Snapshot = {
   me,
   users: [me, other],
   channels: [
-    { id: "c1", name: "general", createdAt: 0 },
-    { id: "c2", name: "random", createdAt: 0 },
+    { id: "c1", name: "general", members: null, createdAt: 0 },
+    { id: "c2", name: "random", members: null, createdAt: 0 },
   ],
+  issues: [],
+  unread: {},
   seq: 10,
 };
 
@@ -31,8 +36,13 @@ const msg = (id: string, over: Partial<Message> = {}): Message => ({
   parentId: null,
   clientId: null,
   replyCount: 0,
+  version: 1,
+  mentions: [],
+  reactions: [],
+  attachments: [],
   createdAt: 0,
   editedAt: null,
+  deletedAt: null,
   ...over,
 });
 
@@ -42,6 +52,7 @@ const pending = (clientId: string, over: Partial<PendingMessage> = {}): PendingM
   parentId: null,
   authorId: me.id,
   body: clientId,
+  attachments: [],
   createdAt: 0,
   state: "queued",
   error: null,
@@ -78,12 +89,10 @@ describe("present", () => {
     expect(selectTimeline(s, "c1").map((m) => ("id" in m ? m.id : ""))).toEqual(["a1", "a2"]);
   });
 
-  it("flags a gap instead of applying an out-of-order event", () => {
+  it("skips over holes left by other people's private events", () => {
     const s = run(...ready, created(13, msg("a2")));
-    expect(s.seq).toBe(10);
-    expect(s.needsCatchUp).toBe(true);
-    expect(nextActions(s)).toContainEqual({ kind: "catch-up" });
-    expect(present(s, { type: "status", status: "connecting" }).needsCatchUp).toBe(false);
+    expect(s.seq).toBe(13);
+    expect(s.timelines.c1!.ids).toEqual(["a1", "a2"]);
   });
 
   it("replaces a pending message with the confirmed one, once", () => {
@@ -108,19 +117,34 @@ describe("present", () => {
     expect(selectThread(s, "a1").map((m) => m.body)).toEqual(["p2"]);
   });
 
-  it("counts a reply once, whether it arrives by response, event or both", () => {
-    const reply = msg("r1", { parentId: "a1", authorId: me.id, clientId: "p1" });
-    const s = run(...ready, { type: "message", message: reply }, created(11, reply));
-    expect(s.messages.a1!.replyCount).toBe(1);
-  });
-
-  it("keeps the higher reply count when a stale page arrives", () => {
+  it("keeps the newest version, whatever order versions arrive in", () => {
+    const v3 = msg("a1", { version: 3, replyCount: 2 });
     const s = run(
       ...ready,
-      created(11, msg("r1", { parentId: "a1" })),
-      { type: "page", channelId: "c1", page: { messages: [msg("a1")], hasMore: true }, older: false },
+      { type: "event", seq: 11, event: { type: "message.updated", message: v3 } },
+      { type: "page", channelId: "c1", page: { messages: [msg("a1", { version: 2 })], hasMore: true }, older: false },
     );
-    expect(s.messages.a1!.replyCount).toBe(1);
+    expect(s.messages.a1).toEqual(v3);
+  });
+
+  it("doesn't show an updated message from beyond the loaded history", () => {
+    const s = run(...ready, {
+      type: "event",
+      seq: 11,
+      event: { type: "message.updated", message: msg("a0", { version: 2 }) },
+    });
+    expect(s.timelines.c1!.ids).toEqual(["a1"]);
+  });
+
+  it("drops old history rather than hide a gap after a long absence", () => {
+    const page = (first: string, hasMore: boolean): Proposal => ({
+      type: "page",
+      channelId: "c1",
+      page: { messages: [msg(first)], hasMore },
+      older: false,
+    });
+    expect(run(...ready, page("a9", true)).timelines.c1).toEqual({ ids: ["a9"], hasMore: true });
+    expect(run(...ready, page("a9", false)).timelines.c1!.ids).toEqual(["a1", "a9"]);
   });
 
   it("only lets older pages change hasMore", () => {
@@ -140,15 +164,18 @@ describe("present", () => {
     expect(older.timelines.c1).toEqual({ ids: ["a0", "a1"], hasMore: false });
   });
 
-  it("counts unread messages from others outside the active channel", () => {
+  it("counts unread messages and mentions from others, until read", () => {
     const s = run(
       ...ready,
       created(11, msg("b1", { channelId: "c2" })),
-      created(12, msg("a2")),
-      created(13, msg("b2", { channelId: "c2", authorId: me.id })),
+      created(12, msg("b2", { channelId: "c2", mentions: ["me"] })),
+      created(13, msg("b3", { channelId: "c2", authorId: me.id })),
+      created(14, msg("b4", { channelId: "c2", parentId: "b1" })),
     );
-    expect(s.unread).toEqual({ c1: 0, c2: 1 });
-    expect(present(s, { type: "channel.opened", channelId: "c2" }).unread.c2).toBe(0);
+    expect(s.unread).toEqual({ c2: { count: 2, mentions: 1 } });
+    expect(selectAttention(s)).toBe(1);
+    const read = present(s, { type: "event", seq: 15, event: { type: "channel.read", channelId: "c2" } });
+    expect(read.unread).toEqual({});
   });
 
   it("closes the thread when switching channels", () => {
@@ -166,7 +193,53 @@ describe("present", () => {
   });
 });
 
+describe("unconfirmed changes", () => {
+  const queue = (id: string, change: Change): Proposal => ({ type: "change.queued", id, change });
+  const first = (s: State) => selectTimeline(s, "c1")[0] as Message | undefined;
+
+  it("shows edits, reactions and deletes at once, and undoes refused ones", () => {
+    const s = run(
+      ...ready,
+      queue("1", { kind: "edit-message", messageId: "a1", body: "new" }),
+      queue("2", { kind: "react", messageId: "a1", emoji: "👍", on: true }),
+    );
+    expect(first(s)).toMatchObject({ body: "new", reactions: [{ emoji: "👍", userIds: ["me"] }] });
+    const refused = present(s, { type: "change.settled", id: "1", result: null });
+    expect(first(refused)).toMatchObject({ body: "a1", reactions: [{ emoji: "👍", userIds: ["me"] }] });
+    expect(first(present(s, queue("3", { kind: "delete-message", messageId: "a1" })))).toBeUndefined();
+  });
+
+  it("removes only my own reaction", () => {
+    const shared = msg("a1", { version: 2, reactions: [{ emoji: "👍", userIds: ["other", "me"] }] });
+    const s = run(...ready, { type: "message", message: shared }, queue("1", { kind: "react", messageId: "a1", emoji: "👍", on: false }));
+    expect(first(s)!.reactions).toEqual([{ emoji: "👍", userIds: ["other"] }]);
+  });
+
+  it("moves an issue at once and keeps the server's version afterwards", () => {
+    const base: Issue = {
+      id: "i1", version: 1, number: 1, title: "T", description: "", status: "todo", priority: "none",
+      assigneeId: null, labels: [], creatorId: "me", channelId: "ci", source: null, createdAt: 0, updatedAt: 0,
+    };
+    const s = run(...ready, { type: "issue", issue: base }, queue("1", { kind: "update-issue", issueId: "i1", patch: { status: "done" } }));
+    expect(selectIssue(s, 1)!.status).toBe("done");
+    const settled = present(s, { type: "change.settled", id: "1", result: { issue: { ...base, version: 2, status: "done" } } });
+    expect(settled.changes).toEqual([]);
+    expect(selectIssue(settled, 1)!.status).toBe("done");
+  });
+
+  it("keeps a deleted message in place while its thread has replies", () => {
+    const s = run(...ready, { type: "message", message: msg("a1", { version: 2, deletedAt: 1, replyCount: 1 }) });
+    expect(first(s)).toMatchObject({ deletedAt: 1 });
+  });
+});
+
 describe("nextActions", () => {
+  it("marks the open channel read only while the user is looking", () => {
+    const s = run(...ready, created(11, msg("a2")));
+    expect(nextActions(s)).toContainEqual({ kind: "mark-read", channelId: "c1" });
+    expect(nextActions(present(s, { type: "focus", focused: false }))).toEqual([]);
+  });
+
   it("does nothing until online", () => {
     const s = run({ type: "snapshot", snapshot }, { type: "channel.opened", channelId: "c1" });
     expect(nextActions(s)).toEqual([]);

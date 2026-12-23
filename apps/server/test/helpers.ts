@@ -1,18 +1,39 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SyncFrame } from "@kaisha/protocol";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
 import type { Mail } from "../src/mail";
+import type { Notification } from "../src/push";
+import type { Recorded } from "../src/sync";
+
+export function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "kaisha-test-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
+  const recorded: Recorded[] = [];
   const mail: Mail[] = [];
+  const notified: { to: readonly string[]; notification: Notification }[] = [];
+  const filesDir = tempDir();
   const app = createApp({
     db,
-    live: { broadcast: (f) => frames.push(f) },
+    live: {
+      broadcast: (r) => {
+        recorded.push(r);
+        frames.push(r.frame);
+      },
+    },
+    notify: (to, notification) => to.length && notified.push({ to, notification }),
+    filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",
     allowedEmails: opts.allowedEmails ?? [],
@@ -29,9 +50,9 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
     return res.headers.get("set-cookie")!.split(";")[0]!;
   }
 
-  function call(cookie: string, path: string, body?: unknown) {
+  function call(cookie: string, path: string, body?: unknown, method?: string) {
     return app.request(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method ?? (body === undefined ? "GET" : "POST"),
       headers: { cookie, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -46,5 +67,5 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
   const send = (cookie: string, channelId: string, body: string, parentId?: string) =>
     call(cookie, `/api/channels/${channelId}/messages`, { body, parentId, clientId: `c${n++}` });
 
-  return { db, app, frames, mail, login, call, general, send };
+  return { db, app, frames, recorded, mail, notified, filesDir, login, call, general, send };
 }

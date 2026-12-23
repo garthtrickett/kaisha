@@ -18,12 +18,29 @@ export type User = z.infer<typeof User>;
 export const Channel = z.object({
   id: z.string(),
   name: z.string(),
+  /** User ids for a direct conversation; null for a channel open to everyone. */
+  members: z.array(z.string()).nullable().default(null),
   createdAt: z.number(),
 });
 export type Channel = z.infer<typeof Channel>;
 
+export const Attachment = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string(),
+  size: z.number(),
+});
+export type Attachment = z.infer<typeof Attachment>;
+
+export const Reaction = z.object({ emoji: z.string(), userIds: z.array(z.string()) });
+export type Reaction = z.infer<typeof Reaction>;
+
+/** Fields added after the first release have defaults so older logged events still parse. */
 export const Message = z.object({
   id: z.string(),
+  /** Grows with every change to this message; the highest version is the newest. */
+  version: z.number().default(1),
+  /** The channel, direct conversation or issue discussion it belongs to. */
   channelId: z.string(),
   authorId: z.string(),
   body: z.string(),
@@ -32,10 +49,49 @@ export const Message = z.object({
   /** Idempotency key chosen by the sending client; matches its pending copy. */
   clientId: z.string().nullable(),
   replyCount: z.number(),
+  /** Ids of the users this message @mentions. */
+  mentions: z.array(z.string()).default([]),
+  reactions: z.array(Reaction).default([]),
+  attachments: z.array(Attachment).default([]),
   createdAt: z.number(),
   editedAt: z.number().nullable(),
+  /** Deleted messages keep their place (for their thread) but lose their content. */
+  deletedAt: z.number().nullable().default(null),
 });
 export type Message = z.infer<typeof Message>;
+
+export const ISSUE_PREFIX = "KAI";
+
+export const IssueStatus = z.enum(["backlog", "todo", "in_progress", "done", "canceled"]);
+export type IssueStatus = z.infer<typeof IssueStatus>;
+
+export const IssuePriority = z.enum(["urgent", "high", "medium", "low", "none"]);
+export type IssuePriority = z.infer<typeof IssuePriority>;
+
+export const Issue = z.object({
+  id: z.string(),
+  version: z.number(),
+  /** Shown as KAI-<number>. */
+  number: z.number(),
+  title: z.string(),
+  description: z.string(),
+  status: IssueStatus,
+  priority: IssuePriority,
+  assigneeId: z.string().nullable(),
+  labels: z.array(z.string()),
+  creatorId: z.string(),
+  /** Comments are messages in this channel. */
+  channelId: z.string(),
+  /** The message this issue was made from. */
+  source: z.object({ channelId: z.string(), messageId: z.string() }).nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Issue = z.infer<typeof Issue>;
+
+/** What someone hasn't seen in a channel. */
+export const Unread = z.object({ count: z.number(), mentions: z.number() });
+export type Unread = z.infer<typeof Unread>;
 
 export const ChannelName = z
   .string()
@@ -63,23 +119,79 @@ export const VerifyLinkRequest = z.object({ token: z.string().min(1).max(200) })
 
 export const RenameRequest = z.object({ name: UserName });
 
-export type AuthConfig = { devLogin: boolean };
-
 export const CreateChannelRequest = z.object({ name: ChannelName });
 
 export const MAX_MESSAGE_LENGTH = 10_000;
 
-export const SendMessageRequest = z.object({
-  body: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
-  parentId: z.string().nullable().optional(),
-  clientId: z.string().min(1).max(64),
+export const SendMessageRequest = z
+  .object({
+    body: z.string().trim().max(MAX_MESSAGE_LENGTH),
+    parentId: z.string().nullable().optional(),
+    clientId: z.string().min(1).max(64),
+    attachmentIds: z.array(z.string()).max(10).default([]),
+  })
+  .refine((m) => m.body !== "" || m.attachmentIds.length > 0, "Write a message or attach a file");
+
+export const EditMessageRequest = z.object({ body: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH) });
+
+export const Emoji = z
+  .string()
+  .max(32)
+  .regex(/^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]*$/u, "Not an emoji");
+
+export const OpenDmRequest = z.object({ userId: z.string() });
+
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+const issueFields = {
+  title: z.string().trim().min(1, "Give the issue a title").max(300),
+  description: z.string().trim().max(50_000),
+  status: IssueStatus,
+  priority: IssuePriority,
+  assigneeId: z.string().nullable(),
+  labels: z.array(z.string().trim().toLowerCase().min(1).max(40)).max(20),
+};
+
+export const CreateIssueRequest = z.object({
+  title: issueFields.title,
+  description: issueFields.description.default(""),
+  status: IssueStatus.default("todo"),
+  priority: IssuePriority.default("none"),
+  assigneeId: issueFields.assigneeId.default(null),
+  labels: issueFields.labels.default([]),
+  source: Issue.shape.source.default(null),
 });
-export type SendMessageRequest = z.infer<typeof SendMessageRequest>;
+export type NewIssue = z.input<typeof CreateIssueRequest>;
+
+export const UpdateIssueRequest = z.object(issueFields).partial();
+export type IssuePatch = z.infer<typeof UpdateIssueRequest>;
+
+/** A browser's PushSubscription, as JSON. */
+export const PushSubscriptionRequest = z.object({
+  endpoint: z.url({ protocol: /^https$/ }).max(2000),
+  keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(200) }),
+});
+export type PushSubscriptionRequest = z.infer<typeof PushSubscriptionRequest>;
+
+// --- Responses ---
+
+export const UserResponse = z.object({ user: User });
+export const ChannelResponse = z.object({ channel: Channel });
+export const MessageResponse = z.object({ message: Message });
+export const IssueResponse = z.object({ issue: Issue });
+export const PushKeyResponse = z.object({ key: z.string() });
+export const AttachmentResponse = z.object({ attachment: Attachment });
+export const SearchResponse = z.object({ messages: z.array(Message) });
+export const AuthConfig = z.object({ devLogin: z.boolean() });
+export type AuthConfig = z.infer<typeof AuthConfig>;
 
 export const Snapshot = z.object({
   me: User,
   users: z.array(User),
   channels: z.array(Channel),
+  issues: z.array(Issue),
+  /** Keyed by channel id; channels with nothing new are left out. */
+  unread: z.record(z.string(), Unread),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -97,6 +209,11 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user.updated"), user: User }),
   z.object({ type: z.literal("channel.created"), channel: Channel }),
   z.object({ type: z.literal("message.created"), message: Message }),
+  z.object({ type: z.literal("message.updated"), message: Message }),
+  /** Sent only to the reader, so their other devices clear the badge too. */
+  z.object({ type: z.literal("channel.read"), channelId: z.string() }),
+  z.object({ type: z.literal("issue.created"), issue: Issue }),
+  z.object({ type: z.literal("issue.updated"), issue: Issue }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 
@@ -108,3 +225,13 @@ export const SyncFrame = z.discriminatedUnion("type", [
 export type SyncFrame = z.infer<typeof SyncFrame>;
 
 export const SESSION_COOKIE = "kaisha_session";
+
+// --- Mentions ---
+
+/** Matches @name, but not the middle of an email address. */
+export const MENTION = /(?<![\p{L}\p{N}._-])@([\p{L}\p{N}](?:[\p{L}\p{N}._-]*[\p{L}\p{N}])?)/gu;
+
+export function mentionedUserIds(body: string, users: readonly User[]): string[] {
+  const names = new Set([...body.matchAll(MENTION)].map((m) => m[1]!.toLowerCase()));
+  return users.filter((u) => names.has(u.name.toLowerCase())).map((u) => u.id);
+}

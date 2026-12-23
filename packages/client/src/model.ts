@@ -3,7 +3,18 @@
  * way state changes), selectors (what views read) and `nextActions` (effects
  * the shell should run for a given state). No I/O in this file.
  */
-import type { Channel, Message, MessagePage, ServerEvent, Snapshot, User } from "@kaisha/protocol";
+import type {
+  Attachment,
+  Channel,
+  Issue,
+  IssuePatch,
+  Message,
+  MessagePage,
+  ServerEvent,
+  Snapshot,
+  Unread,
+  User,
+} from "@kaisha/protocol";
 
 export type Status = "loading" | "signed-out" | "connecting" | "online" | "offline";
 
@@ -14,11 +25,21 @@ export type PendingMessage = Readonly<{
   parentId: string | null;
   authorId: string;
   body: string;
+  attachments: readonly Attachment[];
   createdAt: number;
   /** queued: waiting to be sent; sending: request in flight; failed: needs the user. */
   state: "queued" | "sending" | "failed";
   error: string | null;
 }>;
+
+/** A change to something that already exists, shown before the server confirms it. */
+export type Change =
+  | Readonly<{ kind: "edit-message"; messageId: string; body: string }>
+  | Readonly<{ kind: "delete-message"; messageId: string }>
+  | Readonly<{ kind: "react"; messageId: string; emoji: string; on: boolean }>
+  | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>;
+
+export type PendingChange = Readonly<{ id: string; change: Change; state: "queued" | "sending" }>;
 
 export type Timeline = Readonly<{
   /** Top-level message ids, oldest first. */
@@ -31,8 +52,6 @@ export type State = Readonly<{
   me: User | null;
   /** Last applied event; null until the first snapshot. */
   seq: number | null;
-  /** An event arrived out of order; the shell should reconnect from `seq`. */
-  needsCatchUp: boolean;
   users: Readonly<Record<string, User>>;
   channels: Readonly<Record<string, Channel>>;
   /** Every known message, top-level and replies. */
@@ -41,27 +60,40 @@ export type State = Readonly<{
   timelines: Readonly<Record<string, Timeline>>;
   /** Loaded thread reply ids, oldest first, keyed by parent id. */
   threads: Readonly<Record<string, readonly string[]>>;
+  issues: Readonly<Record<string, Issue>>;
   outbox: readonly PendingMessage[];
-  /** Messages from others in channels not being viewed. Local to this session. */
-  unread: Readonly<Record<string, number>>;
+  /** Laid over confirmed data by the selectors, oldest first. */
+  changes: readonly PendingChange[];
+  unread: Readonly<Record<string, Unread>>;
+  /** The channel, conversation or issue discussion on screen. */
   activeChannelId: string | null;
   openThreadId: string | null;
+  /** A message to scroll to, from a search result, link or notification. */
+  targetId: string | null;
+  /** Whether the user is looking at the app; only then do messages count as read. */
+  focused: boolean;
+  /** Something that went wrong, to show the user. */
+  notice: string | null;
 }>;
 
 export const initialState: State = {
   status: "loading",
   me: null,
   seq: null,
-  needsCatchUp: false,
   users: {},
   channels: {},
   messages: {},
   timelines: {},
   threads: {},
+  issues: {},
   outbox: [],
+  changes: [],
   unread: {},
   activeChannelId: null,
   openThreadId: null,
+  targetId: null,
+  focused: true,
+  notice: null,
 };
 
 export type Proposal =
@@ -74,7 +106,12 @@ export type Proposal =
   /** A message confirmed directly by an HTTP response. */
   | { type: "message"; message: Message }
   | { type: "channel"; channel: Channel }
-  | { type: "channel.opened"; channelId: string }
+  | { type: "issue"; issue: Issue }
+  | { type: "channel.opened"; channelId: string | null }
+  | { type: "channel.read"; channelId: string }
+  | { type: "target"; messageId: string | null }
+  | { type: "focus"; focused: boolean }
+  | { type: "notice"; text: string | null }
   | { type: "thread.opened"; parentId: string }
   | { type: "thread.closed" }
   | { type: "send.queued"; pending: PendingMessage }
@@ -82,42 +119,50 @@ export type Proposal =
   /** Network trouble: back to the queue, sent again once online. */
   | { type: "send.requeued"; clientId: string }
   | { type: "send.failed"; clientId: string; error: string }
-  | { type: "send.discarded"; clientId: string };
+  | { type: "send.discarded"; clientId: string }
+  | { type: "change.queued"; id: string; change: Change }
+  | { type: "change.started"; id: string }
+  | { type: "change.requeued"; id: string }
+  /** The server answered: with the new version, or null if it refused. */
+  | { type: "change.settled"; id: string; result: { message: Message } | { issue: Issue } | null };
 
 export function present(state: State, p: Proposal): State {
   switch (p.type) {
     case "signed-out":
-      return { ...initialState, status: "signed-out" };
+      return { ...initialState, status: "signed-out", focused: state.focused };
 
     case "status":
-      if (p.status === state.status) return state;
-      // A fresh connection resumes from `seq`, which resolves any gap.
-      return { ...state, status: p.status, needsCatchUp: p.status === "connecting" ? false : state.needsCatchUp };
+      return p.status === state.status ? state : { ...state, status: p.status };
 
     case "snapshot":
       return {
         ...state,
         me: p.snapshot.me,
         seq: p.snapshot.seq,
-        needsCatchUp: false,
         users: byId(p.snapshot.users),
         channels: byId(p.snapshot.channels),
+        issues: byId(p.snapshot.issues),
+        unread: p.snapshot.unread,
       };
 
     case "event":
-      if (state.seq === null || p.seq <= state.seq) return state; // duplicate or pre-snapshot
-      if (p.seq !== state.seq + 1) return { ...state, needsCatchUp: true };
+      // Duplicate or pre-snapshot. Holes are normal: other people's private events are skipped.
+      if (state.seq === null || p.seq <= state.seq) return state;
       return { ...applyEvent(state, p.event), seq: p.seq };
 
     case "page": {
-      const existing = state.timelines[p.channelId];
-      const merged = mergeMessages(state, p.page.messages);
+      const ids = p.page.messages.map((m) => m.id);
+      const loaded = state.timelines[p.channelId];
+      // After a long absence the newest page may not reach what's loaded. Drop the
+      // old part instead of hiding the gap; scrolling back loads it again.
+      const gap = !p.older && p.page.hasMore && loaded?.ids.length && ids[0]! > loaded.ids[loaded.ids.length - 1]!;
+      const existing = gap ? undefined : loaded;
       return {
-        ...merged,
+        ...mergeMessages(state, p.page.messages),
         timelines: {
           ...state.timelines,
           [p.channelId]: {
-            ids: unionSorted(existing?.ids ?? [], p.page.messages.map((m) => m.id)),
+            ids: unionSorted(existing?.ids ?? [], ids),
             // Only an older page says anything about what lies further back.
             hasMore: p.older || !existing ? p.page.hasMore : existing.hasMore,
           },
@@ -142,13 +187,24 @@ export function present(state: State, p: Proposal): State {
     case "channel":
       return applyEvent(state, { type: "channel.created", channel: p.channel });
 
+    case "issue":
+      return acceptIssue(state, p.issue);
+
     case "channel.opened":
-      return {
-        ...state,
-        activeChannelId: p.channelId,
-        openThreadId: p.channelId === state.activeChannelId ? state.openThreadId : null,
-        unread: { ...state.unread, [p.channelId]: 0 },
-      };
+      if (p.channelId === state.activeChannelId) return state;
+      return { ...state, activeChannelId: p.channelId, openThreadId: null, targetId: null };
+
+    case "channel.read":
+      return markRead(state, p.channelId);
+
+    case "target":
+      return { ...state, targetId: p.messageId };
+
+    case "focus":
+      return p.focused === state.focused ? state : { ...state, focused: p.focused };
+
+    case "notice":
+      return { ...state, notice: p.text };
 
     case "thread.opened":
       return { ...state, openThreadId: p.parentId };
@@ -170,6 +226,21 @@ export function present(state: State, p: Proposal): State {
 
     case "send.discarded":
       return { ...state, outbox: state.outbox.filter((m) => m.clientId !== p.clientId) };
+
+    case "change.queued":
+      return { ...state, changes: [...state.changes, { id: p.id, change: p.change, state: "queued" }] };
+
+    case "change.started":
+      return updateChange(state, p.id, "sending");
+
+    case "change.requeued":
+      return updateChange(state, p.id, "queued");
+
+    case "change.settled": {
+      const settled = { ...state, changes: state.changes.filter((c) => c.id !== p.id) };
+      if (!p.result) return settled;
+      return "message" in p.result ? acceptMessage(settled, p.result.message) : acceptIssue(settled, p.result.issue);
+    }
   }
 }
 
@@ -185,61 +256,72 @@ function applyEvent(state: State, event: ServerEvent): State {
     case "channel.created":
       return { ...state, channels: { ...state.channels, [event.channel.id]: event.channel } };
     case "message.created":
+      return countUnread(acceptMessage(state, event.message), event.message);
+    case "message.updated":
       return acceptMessage(state, event.message);
+    case "channel.read":
+      return markRead(state, event.channelId);
+    case "issue.created":
+    case "issue.updated":
+      return acceptIssue(state, event.issue);
   }
 }
 
-/** Adds a message once, however many times it arrives (HTTP response, live event, page). */
+const newest = <T extends { version: number }>(known: T | undefined, incoming: T): T =>
+  known && known.version >= incoming.version ? known : incoming;
+
+/** Takes a message in from an event or a response; the newest version wins. */
 function acceptMessage(state: State, m: Message): State {
   const outbox = m.clientId
     ? state.outbox.filter((p) => !(p.clientId === m.clientId && p.authorId === m.authorId))
     : state.outbox;
-  const known = state.messages[m.id];
-  const messages = { ...state.messages, [m.id]: known ? mergeMessage(known, m) : m };
-  if (known) return { ...state, messages, outbox };
+  const next = { ...state, outbox, messages: { ...state.messages, [m.id]: newest(state.messages[m.id], m) } };
 
   if (m.parentId) {
-    const parent = messages[m.parentId];
     const thread = state.threads[m.parentId];
-    return {
-      ...state,
-      outbox,
-      messages: parent ? { ...messages, [parent.id]: { ...parent, replyCount: parent.replyCount + 1 } } : messages,
-      threads: thread ? { ...state.threads, [m.parentId]: insertSorted(thread, m.id) } : state.threads,
-    };
+    if (!thread || thread.includes(m.id)) return next;
+    return { ...next, threads: { ...state.threads, [m.parentId]: insertSorted(thread, m.id) } };
   }
-
   const timeline = state.timelines[m.channelId];
-  const countsAsUnread = m.authorId !== state.me?.id && m.channelId !== state.activeChannelId;
+  if (!timeline || timeline.ids.includes(m.id)) return next;
+  // Older than what's loaded: showing it now would hide the gap before it. Paging back brings it in.
+  if (timeline.hasMore && timeline.ids[0] && m.id < timeline.ids[0]) return next;
   return {
-    ...state,
-    outbox,
-    messages,
-    timelines: timeline
-      ? { ...state.timelines, [m.channelId]: { ...timeline, ids: insertSorted(timeline.ids, m.id) } }
-      : state.timelines,
-    unread: countsAsUnread
-      ? { ...state.unread, [m.channelId]: (state.unread[m.channelId] ?? 0) + 1 }
-      : state.unread,
+    ...next,
+    timelines: { ...state.timelines, [m.channelId]: { ...timeline, ids: insertSorted(timeline.ids, m.id) } },
   };
+}
+
+const acceptIssue = (state: State, issue: Issue): State => ({
+  ...state,
+  issues: { ...state.issues, [issue.id]: newest(state.issues[issue.id], issue) },
+});
+
+function countUnread(state: State, m: Message): State {
+  if (!state.me || m.authorId === state.me.id) return state;
+  const before = state.unread[m.channelId] ?? { count: 0, mentions: 0 };
+  const after = {
+    count: before.count + (m.parentId ? 0 : 1),
+    mentions: before.mentions + (m.mentions.includes(state.me.id) ? 1 : 0),
+  };
+  return { ...state, unread: { ...state.unread, [m.channelId]: after } };
+}
+
+function markRead(state: State, channelId: string): State {
+  if (!state.unread[channelId]) return state;
+  const { [channelId]: _, ...unread } = state.unread;
+  return { ...state, unread };
 }
 
 function mergeMessages(state: State, incoming: readonly Message[]): State {
   const messages = { ...state.messages }; // local copy; mutation stays inside this function
-  for (const m of incoming) {
-    const known = messages[m.id];
-    messages[m.id] = known ? mergeMessage(known, m) : m;
-  }
+  for (const m of incoming) messages[m.id] = newest(messages[m.id], m);
   return { ...state, messages };
 }
 
-/**
- * A page may have been read before a reply we already counted. Reply counts
- * only grow (there are no deletes yet), so the larger one is the newest.
- */
-const mergeMessage = (known: Message, incoming: Message): Message => ({
-  ...incoming,
-  replyCount: Math.max(known.replyCount, incoming.replyCount),
+const updateChange = (state: State, id: string, to: PendingChange["state"]): State => ({
+  ...state,
+  changes: state.changes.map((c) => (c.id === id ? { ...c, state: to } : c)),
 });
 
 function updatePending(state: State, clientId: string, patch: Partial<PendingMessage>): State {
@@ -262,67 +344,152 @@ function unionSorted(a: readonly string[], b: readonly string[]): readonly strin
 
 // --- Selectors ---
 
+function applyToMessage(m: Message, change: Change, myId: string): Message {
+  switch (change.kind) {
+    case "edit-message":
+      return { ...m, body: change.body, editedAt: m.editedAt ?? m.createdAt };
+    case "delete-message":
+      return { ...m, body: "", attachments: [], reactions: [], deletedAt: m.createdAt };
+    case "react":
+      return { ...m, reactions: withReaction(m.reactions, change.emoji, myId, change.on) };
+    case "update-issue":
+      return m;
+  }
+}
+
+function withReaction(reactions: Message["reactions"], emoji: string, userId: string, on: boolean) {
+  const others = (ids: readonly string[]) => ids.filter((id) => id !== userId);
+  if (on && !reactions.some((r) => r.emoji === emoji)) return [...reactions, { emoji, userIds: [userId] }];
+  return reactions
+    .map((r) => (r.emoji === emoji ? { emoji, userIds: on ? [...others(r.userIds), userId] : others(r.userIds) } : r))
+    .filter((r) => r.userIds.length > 0);
+}
+
+/** A message with the user's unconfirmed changes on top. */
+function viewMessage(s: State, id: string): Message {
+  const mine = s.changes.filter((c) => "messageId" in c.change && c.change.messageId === id);
+  return mine.reduce((m, c) => applyToMessage(m, c.change, s.me?.id ?? ""), s.messages[id]!);
+}
+
+function viewIssue(s: State, issue: Issue): Issue {
+  return s.changes.reduce(
+    (i, { change }) => (change.kind === "update-issue" && change.issueId === i.id ? { ...i, ...change.patch } : i),
+    issue,
+  );
+}
+
 export type TimelineItem = Message | PendingMessage;
 
 export const isPending = (item: TimelineItem): item is PendingMessage => "state" in item;
 
-export const itemKey = (item: TimelineItem): string => (isPending(item) ? `pending:${item.clientId}` : item.id);
+/** The same before and after the server confirms a message, so its row is never rebuilt. */
+export const itemKey = (item: TimelineItem): string => item.clientId ?? (item as Message).id;
 
+/** Channels open to everyone, by name. */
 export const selectChannels = (s: State): readonly Channel[] =>
-  Object.values(s.channels).sort((a, b) => a.name.localeCompare(b.name));
+  Object.values(s.channels)
+    .filter((c) => !c.members)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
 export const selectActiveChannel = (s: State): Channel | null =>
   (s.activeChannelId && s.channels[s.activeChannelId]) || null;
 
+/** The direct conversation with someone, if one was ever started. */
+export const selectDmWith = (s: State, userId: string): Channel | null =>
+  Object.values(s.channels).find((c) => {
+    if (!c.members || !s.me) return false;
+    return userId === s.me.id
+      ? c.members.length === 1
+      : c.members.length === 2 && c.members.includes(userId);
+  }) ?? null;
+
+/** "#general", or the other person's name for a direct conversation. */
+export function channelTitle(s: State, channel: Channel): string {
+  if (!channel.members) return `#${channel.name}`;
+  const other = channel.members.find((id) => id !== s.me?.id);
+  return other ? (s.users[other]?.name ?? "Unknown") : `${s.me?.name} (you)`;
+}
+
+/** A deleted message stays visible only while its thread still has replies. */
+const isGone = (m: Message): boolean => m.deletedAt !== null && m.replyCount === 0;
+
 /** Confirmed messages followed by this channel's pending sends. */
 export function selectTimeline(s: State, channelId: string): readonly TimelineItem[] {
-  const confirmed = (s.timelines[channelId]?.ids ?? []).map((id) => s.messages[id]!);
-  const pending = s.outbox.filter((p) => p.channelId === channelId && p.parentId === null);
-  return pending.length ? [...confirmed, ...pending] : confirmed;
+  const confirmed = (s.timelines[channelId]?.ids ?? []).map((id) => viewMessage(s, id)).filter((m) => !isGone(m));
+  return [...confirmed, ...s.outbox.filter((p) => p.channelId === channelId && p.parentId === null)];
 }
 
 export function selectThread(s: State, parentId: string): readonly TimelineItem[] {
-  const confirmed = (s.threads[parentId] ?? []).map((id) => s.messages[id]!);
-  const pending = s.outbox.filter((p) => p.parentId === parentId);
-  return pending.length ? [...confirmed, ...pending] : confirmed;
+  const confirmed = (s.threads[parentId] ?? []).map((id) => viewMessage(s, id)).filter((m) => !isGone(m));
+  return [...confirmed, ...s.outbox.filter((p) => p.parentId === parentId)];
 }
 
 export const selectOpenThreadParent = (s: State): Message | null =>
-  (s.openThreadId && s.messages[s.openThreadId]) || null;
+  s.openThreadId && s.messages[s.openThreadId] ? viewMessage(s, s.openThreadId) : null;
+
+const PRIORITY_ORDER = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 } as const;
+
+/** Most urgent first, then newest. */
+export const selectIssues = (s: State): readonly Issue[] =>
+  Object.values(s.issues)
+    .map((i) => viewIssue(s, i))
+    .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || b.number - a.number);
+
+export const selectIssue = (s: State, number: number): Issue | null => {
+  const issue = Object.values(s.issues).find((i) => i.number === number);
+  return issue ? viewIssue(s, issue) : null;
+};
+
+/** What to draw attention to: everything in a conversation, but only mentions elsewhere. */
+export function selectAttention(s: State): number {
+  return Object.entries(s.unread).reduce(
+    (n, [id, u]) => n + (s.channels[id]?.members ? Math.max(u.count, u.mentions) : u.mentions),
+    0,
+  );
+}
 
 // --- Next actions ---
 
 export type Effect =
-  | { kind: "catch-up" }
   | { kind: "load-latest"; channelId: string }
   | { kind: "load-thread"; channelId: string; parentId: string }
-  | { kind: "send"; clientId: string };
+  | { kind: "mark-read"; channelId: string }
+  | { kind: "send"; clientId: string }
+  | { kind: "change"; id: string };
 
-export const effectKey = (e: Effect): string =>
-  e.kind === "catch-up"
-    ? "catch-up"
-    : e.kind === "load-latest"
-      ? `latest:${e.channelId}`
-      : e.kind === "load-thread"
-        ? `thread:${e.parentId}`
-        : `send:${e.clientId}`;
+export function effectKey(e: Effect): string {
+  switch (e.kind) {
+    case "load-latest":
+    case "mark-read":
+      return `${e.kind}:${e.channelId}`;
+    case "load-thread":
+      return `${e.kind}:${e.parentId}`;
+    case "send":
+      return `${e.kind}:${e.clientId}`;
+    case "change":
+      return `${e.kind}:${e.id}`;
+  }
+}
 
 /** What the shell should do next, given this state. Network effects wait until online. */
 export function nextActions(s: State): readonly Effect[] {
   if (s.status !== "online") return [];
   const effects: Effect[] = [];
-  if (s.needsCatchUp) effects.push({ kind: "catch-up" });
-  if (s.activeChannelId && !s.timelines[s.activeChannelId]) {
-    effects.push({ kind: "load-latest", channelId: s.activeChannelId });
+  const active = s.activeChannelId;
+  if (active && !s.timelines[active]) effects.push({ kind: "load-latest", channelId: active });
+  if (active && s.focused && s.timelines[active] && s.unread[active]) {
+    effects.push({ kind: "mark-read", channelId: active });
   }
   const parent = selectOpenThreadParent(s);
   if (parent && !s.threads[parent.id]) {
     effects.push({ kind: "load-thread", channelId: parent.channelId, parentId: parent.id });
   }
-  // One send at a time, oldest first, so messages arrive in the order they were written.
+  // One at a time, oldest first, so things reach the server in the order the user did them.
   const nextSend = s.outbox.find((p) => p.state === "queued");
   if (nextSend && !s.outbox.some((p) => p.state === "sending")) {
     effects.push({ kind: "send", clientId: nextSend.clientId });
   }
+  const nextChange = s.changes[0];
+  if (nextChange?.state === "queued") effects.push({ kind: "change", id: nextChange.id });
   return effects;
 }

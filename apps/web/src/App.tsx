@@ -1,24 +1,20 @@
 import {
-  isPending,
-  itemKey,
-  selectActiveChannel,
+  selectAttention,
   selectChannels,
+  selectDmWith,
+  selectIssue,
   selectOpenThreadParent,
-  selectThread,
-  selectTimeline,
   type KaishaClient,
-  type TimelineItem,
 } from "@kaisha/client";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
-import { ConfirmSignIn, SignIn, signInToken } from "./SignIn";
+import type { Message, NewIssue } from "@kaisha/protocol";
+import { useCallback, useEffect, useState } from "react";
+import { ChannelPane, ThreadPane } from "./Chat";
+import { issueFromMessage } from "./format";
+import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
+import { ISSUES_URL, channelUrl, parseRoute, type Route } from "./route";
+import { SearchDialog } from "./Search";
+import { SettingsDialog } from "./Settings";
+import { ConfirmSignIn, SignIn } from "./SignIn";
 import { useHash } from "./useHash";
 import { useSelector } from "./useSelector";
 
@@ -27,266 +23,204 @@ type ClientProp = { client: KaishaClient };
 export function App({ client }: ClientProp) {
   const status = useSelector(client, (s) => s.status);
   const signedIn = useSelector(client, (s) => s.me !== null);
-  const token = signInToken(useHash());
-  if (token) return <ConfirmSignIn client={client} token={token} />;
-  if (status === "loading") return <div className="center muted">Loading…</div>;
-  if (status === "signed-out" || !signedIn) return <SignIn client={client} />;
-  return <Workspace client={client} />;
+  const route = parseRoute(useHash());
+  if (route.page === "signin") return <ConfirmSignIn client={client} token={route.token} />;
+  if (status === "signed-out") return <SignIn client={client} />;
+  if (!signedIn) {
+    return <div className="center muted">{status === "offline" ? "Can't reach Kaisha. Retrying…" : "Loading…"}</div>;
+  }
+  return <Workspace client={client} route={route} />;
 }
 
-function channelFromHash(): string | null {
-  const m = /^#\/c\/(.+)$/.exec(location.hash);
-  return m ? decodeURIComponent(m[1]!) : null;
-}
+const NARROW = "(max-width: 700px)";
 
-function Workspace({ client }: ClientProp) {
-  const channels = useSelector(client, selectChannels);
-  const hasThread = useSelector(client, (s) => selectOpenThreadParent(s) !== null);
+/** Makes the client show whatever the URL says. */
+function useRoute(client: KaishaClient, route: Route): void {
+  const general = useSelector(client, (s) => {
+    const channels = selectChannels(s);
+    return (channels.find((c) => c.name === "general") ?? channels[0])?.id;
+  });
+  const channelId = useSelector(client, (s) => {
+    if (route.page === "channel") return s.channels[route.channelId] ? route.channelId : null;
+    return route.page === "issue" ? (selectIssue(s, route.number)?.channelId ?? null) : null;
+  });
+  const messageId = "messageId" in route ? route.messageId : null;
 
-  // The URL hash picks the channel; fall back to #general.
   useEffect(() => {
-    const open = () => {
-      const fromHash = channelFromHash();
-      const target =
-        channels.find((c) => c.id === fromHash) ?? channels.find((c) => c.name === "general") ?? channels[0];
-      if (target && target.id !== client.getState().activeChannelId) client.openChannel(target.id);
+    if (channelId && messageId) {
+      client.showMessage(channelId, messageId).catch((err: Error) => client.notify(err.message));
+    } else client.openChannel(channelId);
+  }, [client, channelId, messageId]);
+
+  // On a phone the empty route shows the sidebar as its own screen.
+  useEffect(() => {
+    if (route.page === "home" && general && !matchMedia(NARROW).matches) location.replace(channelUrl(general));
+  }, [route.page, general]);
+}
+
+function Workspace({ client, route }: ClientProp & { route: Route }) {
+  const [draft, setDraft] = useState<Partial<NewIssue> | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const hasThread = useSelector(client, (s) => selectOpenThreadParent(s) !== null);
+  const attention = useSelector(client, selectAttention);
+  useRoute(client, route);
+
+  useEffect(() => {
+    document.title = attention ? `(${attention}) Kaisha` : "Kaisha";
+    navigator.setAppBadge?.(attention).catch(() => {});
+  }, [attention]);
+
+  useShortcut((k) => {
+    if (k === "c") setDraft({});
+    else if (k === "Escape") client.closeThread();
+    else return false;
+    return true;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearching(true);
+      }
     };
-    open();
-    window.addEventListener("hashchange", open);
-    return () => window.removeEventListener("hashchange", open);
-  }, [client, channels]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const makeIssue = useCallback((m: Message) => setDraft(issueFromMessage(m)), []);
+  const showThread = hasThread && route.page === "channel";
 
   return (
-    <div className={`workspace ${hasThread ? "with-thread" : ""}`}>
-      <Sidebar client={client} />
-      <ChannelPane client={client} />
-      {hasThread && <ThreadPane client={client} />}
+    <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
+      <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
+      {route.page === "issues" ? (
+        <IssuesPage client={client} onNew={() => setDraft({})} />
+      ) : route.page === "issue" ? (
+        <IssuePage client={client} number={route.number} />
+      ) : (
+        <ChannelPane client={client} onMakeIssue={makeIssue} />
+      )}
+      {showThread && <ThreadPane client={client} onMakeIssue={makeIssue} />}
+      {draft && <NewIssueDialog client={client} initial={draft} onClose={() => setDraft(null)} />}
+      {searching && <SearchDialog client={client} onClose={() => setSearching(false)} />}
+      {settings && <SettingsDialog client={client} onClose={() => setSettings(false)} />}
+      <Notice client={client} />
     </div>
   );
 }
 
-function Sidebar({ client }: ClientProp) {
+function Notice({ client }: ClientProp) {
+  const text = useSelector(client, (s) => s.notice);
+  useEffect(() => {
+    if (!text) return;
+    const timer = setTimeout(() => client.notify(null), 6000);
+    return () => clearTimeout(timer);
+  }, [client, text]);
+  if (!text) return null;
+  return (
+    <div className="notice" role="alert">
+      {text}
+      <button className="icon" aria-label="Dismiss" onClick={() => client.notify(null)}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+const STATUS_TEXT = { online: "Online", connecting: "Connecting…", offline: "Offline. Messages will send when you're back." };
+
+function Sidebar({
+  client,
+  route,
+  onSearch,
+  onSettings,
+}: ClientProp & { route: Route; onSearch: () => void; onSettings: () => void }) {
   const channels = useSelector(client, selectChannels);
+  const users = useSelector(client, (s) => Object.values(s.users).sort((a, b) => a.name.localeCompare(b.name)));
   const activeId = useSelector(client, (s) => s.activeChannelId);
   const unread = useSelector(client, (s) => s.unread);
+  const issueMentions = useSelector(client, (s) =>
+    Object.values(s.issues).reduce((n, i) => n + (s.unread[i.channelId]?.mentions ?? 0), 0),
+  );
   const status = useSelector(client, (s) => s.status);
-  const myName = useSelector(client, (s) => s.me?.name ?? "");
+  const me = useSelector(client, (s) => s.me);
 
-  const createChannel = async () => {
-    const name = prompt("New channel name");
-    if (!name) return;
-    try {
-      const channel = await client.createChannel(name);
-      location.hash = `#/c/${channel.id}`;
-    } catch (err) {
-      alert((err as Error).message);
-    }
-  };
+  const go = (opening: Promise<{ id: string }>) =>
+    opening.then(
+      (c) => (location.hash = channelUrl(c.id)),
+      (err: Error) => client.notify(err.message),
+    );
 
   return (
     <aside className="sidebar">
       <div className="brand">Kaisha</div>
-      <div className="section">
-        <span>Channels</span>
-        <button className="icon" title="New channel" onClick={createChannel}>
-          +
-        </button>
-      </div>
       <nav>
+        <button className="channel" onClick={onSearch}>
+          Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
+        </button>
+        <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
+          Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
+        </a>
+        <div className="section">
+          <span>Channels</span>
+          <button
+            className="icon"
+            aria-label="New channel"
+            title="New channel"
+            onClick={() => {
+              const name = prompt("New channel name");
+              if (name) void go(client.createChannel(name));
+            }}
+          >
+            +
+          </button>
+        </div>
         {channels.map((c) => {
-          const count = unread[c.id] ?? 0;
+          const u = c.id === activeId ? undefined : unread[c.id];
           return (
             <a
               key={c.id}
-              href={`#/c/${c.id}`}
-              className={`channel ${c.id === activeId ? "active" : ""} ${count ? "unread" : ""}`}
+              href={channelUrl(c.id)}
+              className={`channel ${c.id === activeId ? "active" : ""} ${u ? "unread" : ""}`}
             >
               <span># {c.name}</span>
-              {count > 0 && <span className="badge">{count}</span>}
+              {u && u.mentions > 0 && <span className="badge">{u.mentions}</span>}
             </a>
           );
         })}
-      </nav>
-      <div className="me">
-        <span className={`dot ${status}`} title={status} />
-        <span className="grow">{myName}</span>
-        <button className="link" onClick={() => void client.logout()}>
-          Sign out
-        </button>
-      </div>
-    </aside>
-  );
-}
-
-function ChannelPane({ client }: ClientProp) {
-  const channel = useSelector(client, selectActiveChannel);
-  if (!channel) return <main className="pane center muted">No channel selected</main>;
-  return (
-    <main className="pane">
-      <header className="pane-header"># {channel.name}</header>
-      <Timeline client={client} channelId={channel.id} />
-      <Composer
-        key={channel.id}
-        placeholder={`Message #${channel.name}`}
-        onSend={(body) => client.sendMessage(channel.id, body)}
-      />
-    </main>
-  );
-}
-
-function ThreadPane({ client }: ClientProp) {
-  const parent = useSelector(client, selectOpenThreadParent);
-  const replies = useSelector(client, (s) => (parent ? selectThread(s, parent.id) : []));
-  const users = useSelector(client, (s) => s.users);
-  if (!parent) return null;
-  return (
-    <aside className="pane thread">
-      <header className="pane-header">
-        <span className="grow">Thread</span>
-        <button className="icon" title="Close thread" onClick={() => client.closeThread()}>
-          ×
-        </button>
-      </header>
-      <div className="messages">
-        <Row client={client} item={parent} author={users[parent.authorId]?.name} />
-        <div className="divider">
-          {parent.replyCount} {parent.replyCount === 1 ? "reply" : "replies"}
+        <div className="section">
+          <span>People</span>
         </div>
-        {replies.map((m) => (
-          <Row key={itemKey(m)} client={client} item={m} author={users[m.authorId]?.name} />
+        {users.map((u) => (
+          <Person key={u.id} client={client} userId={u.id} name={u.id === me?.id ? `${u.name} (you)` : u.name} onOpen={go} />
         ))}
-      </div>
-      <Composer
-        key={parent.id}
-        placeholder="Reply…"
-        onSend={(body) => client.sendMessage(parent.channelId, body, parent.id)}
-      />
+      </nav>
+      <button className="me" title="Settings" onClick={onSettings}>
+        <span className={`dot ${status}`} title={STATUS_TEXT[status as keyof typeof STATUS_TEXT]} />
+        <span className="grow">{me?.name}</span>
+        <span className="muted">Settings</span>
+      </button>
     </aside>
   );
 }
 
-function Timeline({ client, channelId }: ClientProp & { channelId: string }) {
-  const items = useSelector(client, (s) => selectTimeline(s, channelId));
-  const hasMore = useSelector(client, (s) => s.timelines[channelId]?.hasMore ?? false);
-  const users = useSelector(client, (s) => s.users);
-  const ref = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const heightBeforeOlder = useRef(0);
-  const lastKey = items.length ? itemKey(items[items.length - 1]!) : null;
-  const firstKey = items.length ? itemKey(items[0]!) : null;
-
-  useEffect(() => {
-    atBottom.current = true;
-  }, [channelId]);
-
-  // Follow new messages while the user is at the bottom.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [lastKey, channelId]);
-
-  // Keep the visible messages in place when older ones are prepended.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || !heightBeforeOlder.current) return;
-    el.scrollTop += el.scrollHeight - heightBeforeOlder.current;
-    heightBeforeOlder.current = 0;
-  }, [firstKey]);
-
-  const onScroll = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    if (el.scrollTop < 80 && hasMore && !heightBeforeOlder.current) {
-      heightBeforeOlder.current = el.scrollHeight;
-      client.loadOlder(channelId).catch(() => (heightBeforeOlder.current = 0));
-    }
-  }, [client, channelId, hasMore]);
-
-  return (
-    <div className="messages" ref={ref} onScroll={onScroll}>
-      {items.length === 0 && <div className="muted empty">No messages yet. Say hello.</div>}
-      {items.map((m, i) => (
-        <Row
-          key={itemKey(m)}
-          client={client}
-          item={m}
-          author={users[m.authorId]?.name}
-          compact={continues(items[i - 1], m)}
-          showReplies
-        />
-      ))}
-    </div>
-  );
-}
-
-const continues = (prev: TimelineItem | undefined, m: TimelineItem) =>
-  !!prev && prev.authorId === m.authorId && m.createdAt - prev.createdAt < 5 * 60_000;
-
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-
-const Row = memo(function Row({
+function Person({
   client,
-  item,
-  author,
-  compact,
-  showReplies,
-}: ClientProp & { item: TimelineItem; author?: string; compact?: boolean; showReplies?: boolean }) {
-  const pending = isPending(item) ? item : null;
+  userId,
+  name,
+  onOpen,
+}: ClientProp & { userId: string; name: string; onOpen: (opening: Promise<{ id: string }>) => void }) {
+  const dm = useSelector(client, (s) => selectDmWith(s, userId));
+  const active = useSelector(client, (s) => dm !== null && s.activeChannelId === dm.id);
+  const count = useSelector(client, (s) => (dm && !active ? (s.unread[dm.id]?.count ?? 0) : 0));
   return (
-    <div className={`message ${compact ? "compact" : ""} ${pending ? `pending ${pending.state}` : ""}`}>
-      {!compact && (
-        <div className="meta">
-          <span className="author">{author ?? "Unknown"}</span>
-          <time dateTime={new Date(item.createdAt).toISOString()}>{timeFmt.format(item.createdAt)}</time>
-        </div>
-      )}
-      <div className="body">{item.body}</div>
-      {pending?.state === "failed" && (
-        <div className="send-error">
-          Not sent: {pending.error}{" "}
-          <button className="link" onClick={() => client.retrySend(pending.clientId)}>
-            Retry
-          </button>{" "}
-          <button className="link" onClick={() => client.discardSend(pending.clientId)}>
-            Discard
-          </button>
-        </div>
-      )}
-      {!pending && showReplies && "replyCount" in item && (
-        <button
-          className={`link reply ${item.replyCount ? "" : "hover-only"}`}
-          onClick={() => client.openThread(item.id)}
-        >
-          {item.replyCount
-            ? `${item.replyCount} ${item.replyCount === 1 ? "reply" : "replies"}`
-            : "Reply in thread"}
-        </button>
-      )}
-    </div>
-  );
-});
-
-function Composer({ placeholder, onSend }: { placeholder: string; onSend: (body: string) => void }) {
-  const [body, setBody] = useState("");
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (!body.trim()) return;
-      onSend(body);
-      setBody("");
-    }
-  };
-  return (
-    <div className="composer">
-      <textarea
-        autoFocus
-        rows={Math.min(8, body.split("\n").length)}
-        value={body}
-        placeholder={placeholder}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={onKeyDown}
-      />
-    </div>
+    <button
+      className={`channel ${active ? "active" : ""} ${count ? "unread" : ""}`}
+      onClick={() => onOpen(dm ? Promise.resolve(dm) : client.openDm(userId))}
+    >
+      <span>{name}</span>
+      {count > 0 && <span className="badge">{count}</span>}
+    </button>
   );
 }

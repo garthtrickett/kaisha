@@ -4,19 +4,32 @@
  * shell runs whatever `nextActions` asks for.
  */
 import {
+  AttachmentResponse,
+  AuthConfig,
+  ChannelResponse,
+  IssueResponse,
+  MessagePage,
+  MessageResponse,
+  PushKeyResponse,
+  SearchResponse,
+  Snapshot,
   SyncFrame,
-  type AuthConfig,
+  UserResponse,
+  type Attachment,
   type Channel,
+  type Issue,
+  type IssuePatch,
   type Message,
-  type MessagePage,
-  type Snapshot,
-  type User,
+  type NewIssue,
+  type PushSubscriptionRequest,
 } from "@kaisha/protocol";
+import { z } from "zod";
 import {
   effectKey,
   initialState,
   nextActions,
   present,
+  type Change,
   type Effect,
   type Proposal,
   type State,
@@ -49,8 +62,8 @@ export class KaishaClient {
   private state: State = initialState;
   private readonly listeners = new Set<() => void>();
   private readonly inFlight = new Set<string>();
-  /** Loads that failed for a non-network reason; retried after the next reconnect. */
-  private readonly failedLoads = new Set<string>();
+  /** Background work that failed for a non-network reason; retried after the next reconnect. */
+  private readonly failed = new Set<string>();
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
@@ -84,7 +97,7 @@ export class KaishaClient {
   private present(p: Proposal): void {
     const next = present(this.state, p);
     if (next === this.state) return;
-    if (next.status === "online" && this.state.status !== "online") this.failedLoads.clear();
+    if (next.status === "online" && this.state.status !== "online") this.failed.clear();
     this.state = next;
     for (const l of this.listeners) l();
     this.runNextActions();
@@ -93,12 +106,12 @@ export class KaishaClient {
   private runNextActions(): void {
     for (const effect of nextActions(this.state)) {
       const key = effectKey(effect);
-      if (this.inFlight.has(key) || this.failedLoads.has(key)) continue;
+      if (this.inFlight.has(key) || this.failed.has(key)) continue;
       this.inFlight.add(key);
       this.run(effect)
         .catch((err: unknown) => {
           if (isNetworkError(err)) this.connectionTrouble();
-          else if (effect.kind !== "send") this.failedLoads.add(key);
+          else if (effect.kind !== "send") this.failed.add(key); // failed sends wait for the user
         })
         .finally(() => {
           this.inFlight.delete(key);
@@ -108,26 +121,29 @@ export class KaishaClient {
 
   private async run(effect: Effect): Promise<void> {
     switch (effect.kind) {
-      case "catch-up":
-        this.reconnectNow();
-        return;
-      case "load-latest": {
-        const page = await this.api<MessagePage>(
-          `/api/channels/${enc(effect.channelId)}/messages?limit=${PAGE_SIZE}`,
-        );
-        this.present({ type: "page", channelId: effect.channelId, page, older: false });
-        return;
-      }
-      case "load-thread": {
-        const page = await this.api<MessagePage>(
-          `/api/channels/${enc(effect.channelId)}/messages?parentId=${enc(effect.parentId)}`,
-        );
-        this.present({ type: "thread", parentId: effect.parentId, messages: page.messages });
-        return;
-      }
+      case "load-latest":
+        return this.loadPage(effect.channelId, null);
+      case "load-thread":
+        return this.loadThread(effect.channelId, effect.parentId);
+      case "mark-read":
+        await this.api(`/api/channels/${enc(effect.channelId)}/read`, z.unknown(), { method: "POST" });
+        return this.present({ type: "channel.read", channelId: effect.channelId });
       case "send":
         return this.send(effect.clientId);
+      case "change":
+        return this.sendChange(effect.id);
     }
+  }
+
+  private async loadPage(channelId: string, before: string | null, limit = PAGE_SIZE): Promise<void> {
+    const cursor = before ? `&before=${enc(before)}` : "";
+    const page = await this.api(`/api/channels/${enc(channelId)}/messages?limit=${limit}${cursor}`, MessagePage);
+    this.present({ type: "page", channelId, page, older: before !== null });
+  }
+
+  private async loadThread(channelId: string, parentId: string): Promise<void> {
+    const page = await this.api(`/api/channels/${enc(channelId)}/messages?parentId=${enc(parentId)}`, MessagePage);
+    this.present({ type: "thread", parentId, messages: page.messages });
   }
 
   // --- Lifecycle actions ---
@@ -154,39 +170,40 @@ export class KaishaClient {
   }
 
   async devLogin(name: string): Promise<void> {
-    await this.api("/api/auth/dev-login", { method: "POST", body: { name } });
+    await this.api("/api/auth/dev-login", UserResponse, { method: "POST", body: { name } });
     await this.start();
   }
 
   authConfig(): Promise<AuthConfig> {
-    return this.api<AuthConfig>("/api/auth/config");
+    return this.api("/api/auth/config", AuthConfig);
   }
 
   /** Emails a sign-in link, if the address belongs to the team. */
   async requestLink(email: string): Promise<void> {
-    await this.api("/api/auth/link", { method: "POST", body: { email } });
+    await this.api("/api/auth/link", z.unknown(), { method: "POST", body: { email } });
   }
 
   async verifyLink(token: string): Promise<void> {
-    await this.api("/api/auth/verify", { method: "POST", body: { token } });
+    await this.api("/api/auth/verify", UserResponse, { method: "POST", body: { token } });
     this.stop(); // the link may belong to a different account than the current session
     this.present({ type: "signed-out" });
     await this.start();
   }
 
   async rename(name: string): Promise<void> {
-    await this.api("/api/me", { method: "POST", body: { name } });
+    await this.api("/api/me", UserResponse, { method: "POST", body: { name } });
   }
 
   async logout(): Promise<void> {
     this.stop();
-    await this.api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    await this.api("/api/auth/logout", z.unknown(), { method: "POST" }).catch(() => {});
     this.present({ type: "signed-out" });
   }
 
   // --- UI actions ---
 
-  openChannel(channelId: string): void {
+  /** Null when no conversation is on screen. */
+  openChannel(channelId: string | null): void {
     this.present({ type: "channel.opened", channelId });
   }
 
@@ -201,18 +218,49 @@ export class KaishaClient {
   async loadOlder(channelId: string): Promise<void> {
     const timeline = this.state.timelines[channelId];
     const first = timeline?.ids[0];
-    if (!first || !timeline.hasMore) return;
-    const page = await this.api<MessagePage>(
-      `/api/channels/${enc(channelId)}/messages?before=${enc(first)}&limit=${PAGE_SIZE}`,
-    );
-    this.present({ type: "page", channelId, page, older: true });
+    if (first && timeline.hasMore) await this.loadPage(channelId, first);
+  }
+
+  /** Opens a message wherever it is, loading history back to it and opening its thread if it's a reply. */
+  async showMessage(channelId: string, messageId: string): Promise<void> {
+    this.openChannel(channelId);
+    const message =
+      this.state.messages[messageId] ?? (await this.api(`/api/messages/${enc(messageId)}`, MessageResponse)).message;
+    const rootId = message.parentId ?? message.id;
+    if (!this.state.timelines[channelId]) await this.loadPage(channelId, null, 100);
+    for (;;) {
+      const timeline = this.state.timelines[channelId];
+      const first = timeline?.ids[0];
+      if (!first || !timeline.hasMore || first <= rootId) break;
+      await this.loadPage(channelId, first, 100);
+    }
+    if (this.state.activeChannelId !== channelId) return; // the user moved on meanwhile
+    if (message.parentId) this.openThread(message.parentId);
+    this.present({ type: "target", messageId });
+  }
+
+  clearTarget(): void {
+    this.present({ type: "target", messageId: null });
+  }
+
+  setFocused(focused: boolean): void {
+    this.present({ type: "focus", focused });
+  }
+
+  notify(text: string | null): void {
+    this.present({ type: "notice", text });
   }
 
   /** Optimistic: the message shows immediately and is sent (and retried) in the background. */
-  sendMessage(channelId: string, body: string, parentId: string | null = null): void {
+  sendMessage(
+    channelId: string,
+    body: string,
+    parentId: string | null = null,
+    attachments: readonly Attachment[] = [],
+  ): void {
     const me = this.state.me;
     const text = body.trim();
-    if (!me || !text) return;
+    if (!me || (!text && !attachments.length)) return;
     this.present({
       type: "send.queued",
       pending: {
@@ -221,6 +269,7 @@ export class KaishaClient {
         parentId,
         authorId: me.id,
         body: text,
+        attachments,
         createdAt: this.now(),
         state: "queued",
         error: null,
@@ -236,13 +285,70 @@ export class KaishaClient {
     this.present({ type: "send.discarded", clientId });
   }
 
+  // Changes to existing things: shown immediately, undone with a notice if the server refuses.
+
+  editMessage(messageId: string, body: string): void {
+    const text = body.trim();
+    if (text && text !== this.state.messages[messageId]?.body) this.change({ kind: "edit-message", messageId, body: text });
+  }
+
+  deleteMessage(messageId: string): void {
+    this.change({ kind: "delete-message", messageId });
+  }
+
+  react(messageId: string, emoji: string, on: boolean): void {
+    this.change({ kind: "react", messageId, emoji, on });
+  }
+
+  updateIssue(issueId: string, patch: IssuePatch): void {
+    this.change({ kind: "update-issue", issueId, patch });
+  }
+
+  private change(change: Change): void {
+    this.present({ type: "change.queued", id: this.newClientId(), change });
+  }
+
   async createChannel(name: string): Promise<Channel> {
-    const { channel } = await this.api<{ channel: Channel }>("/api/channels", {
-      method: "POST",
-      body: { name },
-    });
+    const { channel } = await this.api("/api/channels", ChannelResponse, { method: "POST", body: { name } });
     this.present({ type: "channel", channel });
     return channel;
+  }
+
+  async openDm(userId: string): Promise<Channel> {
+    const { channel } = await this.api("/api/dms", ChannelResponse, { method: "POST", body: { userId } });
+    this.present({ type: "channel", channel });
+    return channel;
+  }
+
+  async createIssue(input: NewIssue): Promise<Issue> {
+    const { issue } = await this.api("/api/issues", IssueResponse, { method: "POST", body: input });
+    this.present({ type: "issue", issue });
+    return issue;
+  }
+
+  async search(query: string): Promise<readonly Message[]> {
+    return (await this.api(`/api/search?q=${enc(query)}`, SearchResponse)).messages;
+  }
+
+  async upload(file: Blob & { name?: string }): Promise<Attachment> {
+    const path = `/api/files?name=${enc(file.name ?? "file")}`;
+    return (await this.api(path, AttachmentResponse, { method: "POST", file })).attachment;
+  }
+
+  fileUrl(attachment: Attachment): string {
+    return `${this.baseUrl}/api/files/${enc(attachment.id)}`;
+  }
+
+  async pushKey(): Promise<string> {
+    return (await this.api("/api/push/key", PushKeyResponse)).key;
+  }
+
+  async subscribePush(subscription: PushSubscriptionRequest): Promise<void> {
+    await this.api("/api/push/subscribe", z.unknown(), { method: "POST", body: subscription });
+  }
+
+  async unsubscribePush(endpoint: string): Promise<void> {
+    await this.api("/api/push/unsubscribe", z.unknown(), { method: "POST", body: { endpoint } });
   }
 
   // --- Internals ---
@@ -252,10 +358,15 @@ export class KaishaClient {
     if (!pending || pending.state !== "queued") return;
     this.present({ type: "send.started", clientId });
     try {
-      const { message } = await this.api<{ message: Message }>(
-        `/api/channels/${enc(pending.channelId)}/messages`,
-        { method: "POST", body: { body: pending.body, parentId: pending.parentId, clientId } },
-      );
+      const { message } = await this.api(`/api/channels/${enc(pending.channelId)}/messages`, MessageResponse, {
+        method: "POST",
+        body: {
+          body: pending.body,
+          parentId: pending.parentId,
+          clientId,
+          attachmentIds: pending.attachments.map((a) => a.id),
+        },
+      });
       this.present({ type: "message", message });
     } catch (err) {
       // The server dedupes on clientId, so requeueing after a network error is safe.
@@ -265,20 +376,64 @@ export class KaishaClient {
     }
   }
 
-  private async api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  private async sendChange(id: string): Promise<void> {
+    const pending = this.state.changes.find((c) => c.id === id);
+    if (pending?.state !== "queued") return;
+    this.present({ type: "change.started", id });
+    try {
+      this.present({ type: "change.settled", id, result: await this.requestChange(pending.change) });
+    } catch (err) {
+      // Every change sets a value rather than toggling it, so repeating one is safe.
+      if (isNetworkError(err)) this.present({ type: "change.requeued", id });
+      else {
+        this.present({ type: "change.settled", id, result: null });
+        this.notify((err as Error).message);
+      }
+      throw err;
+    }
+  }
+
+  private requestChange(change: Change): Promise<{ message: Message } | { issue: Issue }> {
+    switch (change.kind) {
+      case "edit-message":
+        return this.api(`/api/messages/${enc(change.messageId)}`, MessageResponse, {
+          method: "PATCH",
+          body: { body: change.body },
+        });
+      case "delete-message":
+        return this.api(`/api/messages/${enc(change.messageId)}`, MessageResponse, { method: "DELETE" });
+      case "react":
+        return this.api(`/api/messages/${enc(change.messageId)}/reactions/${enc(change.emoji)}`, MessageResponse, {
+          method: change.on ? "PUT" : "DELETE",
+        });
+      case "update-issue":
+        return this.api(`/api/issues/${enc(change.issueId)}`, IssueResponse, { method: "PATCH", body: change.patch });
+    }
+  }
+
+  private async api<T extends z.ZodType>(
+    path: string,
+    schema: T,
+    init: { method?: string; body?: unknown; file?: Blob } = {},
+  ): Promise<z.infer<T>> {
     const res = await this.fetchImpl(this.baseUrl + path, {
       method: init.method ?? "GET",
       headers: init.body === undefined ? undefined : { "content-type": "application/json" },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: init.file ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
       credentials: "same-origin",
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText);
-    return data as T;
+    const data: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const problem = z.object({ error: z.string() }).safeParse(data);
+      throw new ApiError(res.status, problem.success ? problem.data.error : `The server had a problem (${res.status})`);
+    }
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) throw new ApiError(res.status, "The server sent something unexpected. Try reloading.");
+    return parsed.data;
   }
 
   private async loadSnapshot(): Promise<void> {
-    this.present({ type: "snapshot", snapshot: await this.api<Snapshot>("/api/snapshot") });
+    this.present({ type: "snapshot", snapshot: await this.api("/api/snapshot", Snapshot) });
   }
 
   /** The cursor couldn't be served: reload state, refetch what's loaded, then reconnect. */
@@ -287,19 +442,10 @@ export class KaishaClient {
       await this.loadSnapshot();
       const s = this.state;
       await Promise.all([
-        ...Object.keys(s.timelines).map(async (channelId) => {
-          const page = await this.api<MessagePage>(
-            `/api/channels/${enc(channelId)}/messages?limit=${PAGE_SIZE}`,
-          );
-          this.present({ type: "page", channelId, page, older: false });
-        }),
-        ...Object.keys(s.threads).map(async (parentId) => {
+        ...Object.keys(s.timelines).map((channelId) => this.loadPage(channelId, null)),
+        ...Object.keys(s.threads).map((parentId) => {
           const channelId = s.messages[parentId]?.channelId;
-          if (!channelId) return;
-          const page = await this.api<MessagePage>(
-            `/api/channels/${enc(channelId)}/messages?parentId=${enc(parentId)}`,
-          );
-          this.present({ type: "thread", parentId, messages: page.messages });
+          return channelId && this.loadThread(channelId, parentId);
         }),
       ]);
       this.connect();
@@ -354,13 +500,6 @@ export class KaishaClient {
     else this.scheduleReconnect();
   }
 
-  private reconnectNow(): void {
-    const socket = this.socket;
-    this.socket = null;
-    socket?.close();
-    this.connect();
-  }
-
   private scheduleReconnect(): void {
     if (this.stopped || this.reconnectTimer) return;
     const delay = Math.min(30_000, 500 * 2 ** this.attempts) * (0.5 + Math.random() / 2);
@@ -375,7 +514,7 @@ export class KaishaClient {
     if (this.state.seq === null) return this.start();
     // Check the session first: a browser can't see why a WebSocket upgrade failed.
     try {
-      const { user } = await this.api<{ user: User }>("/api/me");
+      const { user } = await this.api("/api/me", UserResponse);
       if (user.id !== this.state.me?.id) return this.start();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return this.present({ type: "signed-out" });

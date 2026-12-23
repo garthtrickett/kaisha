@@ -2,6 +2,11 @@
   "name": "@kaisha/client",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@kaisha/protocol": "*" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@kaisha/protocol": "*",
+    "zod": "^4.6.7"
+  }
 }

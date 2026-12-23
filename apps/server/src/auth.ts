@@ -90,14 +90,16 @@ export function userForToken(db: Db, token: string): User | null {
 }
 
 /**
- * Ends sessions of people no longer on the allowlist. Run at startup, which is
+ * Ends sessions and notifications of people no longer on the allowlist. Run at startup, which is
  * the only time the allowlist can change.
  */
 export function revokeDisallowedSessions(db: Db, allowed: readonly string[], devLogin: boolean): void {
   const users = db.prepare("SELECT id, email FROM users").all() as { id: string; email: string | null }[];
   for (const u of users) {
     const ok = u.email === null ? devLogin : isAllowed(u.email, allowed);
-    if (!ok) db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
+    if (ok) continue;
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
+    db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").run(u.id);
   }
 }
 

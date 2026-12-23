@@ -1,11 +1,13 @@
 import type { Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { authRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
-import { chatRoutes, listChannels } from "./chat";
+import { chatRoutes, fileRoutes, listChannels, unreadFor, type ChatDeps } from "./chat";
 import { HttpError } from "./http";
+import { issueRoutes, listIssues } from "./issues";
+import { pushRoutes } from "./push";
 import { currentSeq } from "./sync";
 
-export type AppDeps = AuthDeps;
+export type AppDeps = AuthDeps & ChatDeps;
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -26,10 +28,15 @@ export function createApp(deps: AppDeps) {
     c.json<Snapshot>({
       me: c.get("user"),
       users: listUsers(db),
-      channels: listChannels(db),
+      channels: listChannels(db, c.get("user").id),
+      issues: listIssues(db),
+      unread: unreadFor(db, c.get("user").id),
       seq: currentSeq(db),
     }),
   );
+  app.route("/api/files", fileRoutes(deps));
+  app.route("/api/issues", issueRoutes(deps));
+  app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 

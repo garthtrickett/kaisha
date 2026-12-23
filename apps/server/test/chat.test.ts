@@ -1,18 +1,24 @@
 import type { Message } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
-import { clampLimit, replyProblem, toPage } from "../src/chat";
+import { readdirSync } from "node:fs";
+import { changeProblem, clampLimit, ftsQuery, notificationFor, notifyTargets, replyProblem, toPage } from "../src/chat/rules";
 import { setup } from "./helpers";
 
 const msg = (over: Partial<Message> = {}): Message => ({
   id: "m",
+  version: 1,
   channelId: "c1",
   authorId: "u",
   body: "",
   parentId: null,
   clientId: null,
   replyCount: 0,
+  mentions: [],
+  reactions: [],
+  attachments: [],
   createdAt: 0,
   editedAt: null,
+  deletedAt: null,
   ...over,
 });
 
@@ -121,5 +127,229 @@ describe("messages", () => {
 
     expect((await send(a, ch, "x", reply.id)).status).toBe(400);
     expect((await send(a, other, "x", root.id)).status).toBe(400);
+  });
+});
+
+describe("notification rules", () => {
+  const base = { message: msg({ authorId: "a" }), members: null, watchers: [], threadUserIds: [] };
+
+  it("notifies watchers, mentions and thread participants once, never the author", () => {
+    const targets = notifyTargets({
+      ...base,
+      message: msg({ authorId: "a", mentions: ["b", "a"] }),
+      watchers: ["a", "b"],
+      threadUserIds: ["c", "a", "c"],
+    });
+    expect([...targets].sort()).toEqual(["b", "c"]);
+    expect(notifyTargets(base)).toEqual([]);
+  });
+
+  it("never notifies people outside a private conversation", () => {
+    expect(notifyTargets({ ...base, members: ["a", "b"], watchers: ["b"], threadUserIds: ["z"] })).toEqual(["b"]);
+  });
+
+  it("links to the right place", () => {
+    const m = msg({ body: "x".repeat(300) });
+    expect(notificationFor(m, "alice", { id: "c1", kind: "channel", name: "general" })).toMatchObject({
+      title: "alice in #general",
+      url: "/#/c/c1",
+    });
+    const onIssue = notificationFor(m, "alice", { id: "c9", kind: "issue", name: "issue:12" });
+    expect(onIssue).toMatchObject({ title: "alice on KAI-12", url: "/#/i/12" });
+    expect(onIssue.body).toHaveLength(200);
+  });
+
+  it("only lets authors change live messages", () => {
+    expect(changeProblem(msg({ authorId: "a" }), "a")).toBeNull();
+    expect(changeProblem(msg({ authorId: "a" }), "b")).toMatch(/author/);
+    expect(changeProblem(msg({ authorId: "a", deletedAt: 1 }), "a")).toMatch(/deleted/);
+  });
+
+  it("turns any input into a safe search query", () => {
+    expect(ftsQuery('foo "OR bar*')).toBe('"foo" "OR" "bar"*');
+    expect(ftsQuery(" -()* ")).toBeNull();
+  });
+});
+
+/** alice, bob and eve, with a DM open between alice and bob. */
+async function trio() {
+  const t = setup();
+  const [a, b, eve] = [await t.login("alice"), await t.login("bob"), await t.login("eve")];
+  const snap = await (await t.call(a, "/api/snapshot")).json();
+  const idOf = (name: string): string => snap.users.find((u: { name: string }) => u.name === name).id;
+  const dm = (await (await t.call(a, "/api/dms", { userId: idOf("bob") })).json()).channel.id as string;
+  return { ...t, a, b, eve, dm, idOf, ch: await t.general(a) };
+}
+
+describe("direct messages", () => {
+  it("opens one conversation per pair, from either side", async () => {
+    const { call, b, dm, idOf } = await trio();
+    const again = await call(b, "/api/dms", { userId: idOf("alice") });
+    expect(again.status).toBe(200);
+    expect((await again.json()).channel.id).toBe(dm);
+  });
+
+  it("keeps everything about a DM away from everyone else", async () => {
+    const { call, send, a, eve, dm, idOf, recorded, notified } = await trio();
+    const { message } = await (await send(a, dm, "secret plan")).json();
+
+    expect((await call(eve, `/api/channels/${dm}/messages`)).status).toBe(404);
+    expect((await send(eve, dm, "hi")).status).toBe(404);
+    expect((await call(eve, `/api/channels/${dm}/read`, {})).status).toBe(404);
+    expect((await call(eve, `/api/messages/${message.id}`)).status).toBe(404);
+    expect((await call(eve, `/api/messages/${message.id}`, { body: "x" }, "PATCH")).status).toBe(404);
+    expect((await call(eve, `/api/messages/${message.id}`, undefined, "DELETE")).status).toBe(404);
+    expect((await call(eve, `/api/messages/${message.id}/reactions/👍`, undefined, "PUT")).status).toBe(404);
+    expect((await (await call(eve, "/api/search?q=secret")).json()).messages).toEqual([]);
+    const snap = await (await call(eve, "/api/snapshot")).json();
+    expect(JSON.stringify(snap)).not.toContain(dm);
+
+    const pair = [idOf("alice"), idOf("bob")].sort();
+    const dmEvents = recorded.filter((r) => JSON.stringify(r.frame).includes(dm));
+    expect(dmEvents.length).toBeGreaterThan(1);
+    for (const r of dmEvents) expect([...r.audience!].sort()).toEqual(pair);
+    expect(notified.map((n) => n.to)).toEqual([[idOf("bob")]]);
+  });
+
+  it("ignores mentions of people who aren't in the conversation", async () => {
+    const { send, a, dm, idOf } = await trio();
+    const { message } = await (await send(a, dm, "@eve @bob")).json();
+    expect(message.mentions).toEqual([idOf("bob")]);
+  });
+});
+
+describe("mentions and unread", () => {
+  it("counts unread messages and mentions until the channel is read", async () => {
+    const { call, send, a, b, ch, recorded, idOf } = await trio();
+    const unread = async () => (await (await call(b, "/api/snapshot")).json()).unread[ch];
+    await send(a, ch, "hello");
+    await send(a, ch, "hey @Bob, look");
+    expect(await unread()).toEqual({ count: 2, mentions: 1 });
+    await call(b, `/api/channels/${ch}/read`, {});
+    expect(await unread()).toBeUndefined();
+    expect(recorded.at(-1)).toMatchObject({ audience: [idOf("bob")], frame: { event: { type: "channel.read" } } });
+    await send(b, ch, "my own message");
+    expect(await unread()).toBeUndefined();
+  });
+
+  it("doesn't count history from before someone joined", async () => {
+    const { call, send, login, a, ch } = await trio();
+    await send(a, ch, "old news");
+    const late = await login("late");
+    expect((await (await call(late, "/api/snapshot")).json()).unread).toEqual({});
+  });
+
+  it("notifies people in a thread", async () => {
+    const { send, a, b, eve, ch, notified, idOf } = await trio();
+    const { message: root } = await (await send(a, ch, "root")).json();
+    await send(b, ch, "one", root.id);
+    await send(eve, ch, "two", root.id);
+    expect(notified.map((n) => [...n.to].sort())).toEqual([[idOf("alice")], [idOf("alice"), idOf("bob")].sort()]);
+  });
+});
+
+describe("editing, deleting and reacting", () => {
+  it("lets only the author edit, and re-reads mentions", async () => {
+    const { call, send, a, b, ch, idOf } = await trio();
+    const { message } = await (await send(a, ch, "helo")).json();
+    expect((await call(b, `/api/messages/${message.id}`, { body: "hacked" }, "PATCH")).status).toBe(403);
+    const edited = (await (await call(a, `/api/messages/${message.id}`, { body: "hello @bob" }, "PATCH")).json()).message;
+    expect(edited).toMatchObject({ body: "hello @bob", mentions: [idOf("bob")], version: message.version + 1 });
+    expect(edited.editedAt).not.toBeNull();
+  });
+
+  it("removes a deleted message's text everywhere, including search and past events", async () => {
+    const { db, call, send, a, ch } = await trio();
+    const { message } = await (await send(a, ch, "regrettable")).json();
+    const res = await call(a, `/api/messages/${message.id}`, undefined, "DELETE");
+    expect((await res.json()).message).toMatchObject({ body: "", deletedAt: expect.any(Number) });
+    expect((await (await call(a, "/api/search?q=regrettable")).json()).messages).toEqual([]);
+    expect(JSON.stringify(db.prepare("SELECT event FROM events").all())).not.toContain("regrettable");
+    expect((await call(a, `/api/messages/${message.id}`, undefined, "DELETE")).status).toBe(200);
+  });
+
+  it("updates the parent's reply count when replies come and go", async () => {
+    const { call, send, a, ch, frames } = await trio();
+    const { message: root } = await (await send(a, ch, "root")).json();
+    const { message: reply } = await (await send(a, ch, "reply", root.id)).json();
+    expect(frames.at(-1)).toMatchObject({ event: { type: "message.updated", message: { id: root.id, replyCount: 1 } } });
+    await call(a, `/api/messages/${reply.id}`, undefined, "DELETE");
+    expect(frames.at(-1)).toMatchObject({ event: { type: "message.updated", message: { id: root.id, replyCount: 0 } } });
+  });
+
+  it("toggles reactions, idempotently", async () => {
+    const { call, send, a, b, ch, idOf } = await trio();
+    const { message } = await (await send(a, ch, "ship it")).json();
+    const path = `/api/messages/${message.id}/reactions/${encodeURIComponent("❤️")}`;
+    await call(a, path, undefined, "PUT");
+    await call(b, path, undefined, "PUT");
+    const twice = (await (await call(b, path, undefined, "PUT")).json()).message;
+    expect(twice.reactions).toEqual([{ emoji: "❤️", userIds: [idOf("alice"), idOf("bob")] }]);
+    const off = (await (await call(a, path, undefined, "DELETE")).json()).message;
+    expect(off.reactions).toEqual([{ emoji: "❤️", userIds: [idOf("bob")] }]);
+    expect((await call(a, `/api/messages/${message.id}/reactions/lol`, undefined, "PUT")).status).toBe(400);
+  });
+});
+
+describe("search", () => {
+  it("matches stems and prefixes, and follows edits", async () => {
+    const { call, send, a, ch } = await trio();
+    const { message } = await (await send(a, ch, "deploying the server")).json();
+    const find = async (q: string) =>
+      (await (await call(a, `/api/search?q=${encodeURIComponent(q)}`)).json()).messages.map((m: Message) => m.id);
+    expect(await find("deploy serv")).toEqual([message.id]);
+    expect(await find('"; DROP')).toEqual([]);
+    await call(a, `/api/messages/${message.id}`, { body: "nothing here" }, "PATCH");
+    expect(await find("deploy")).toEqual([]);
+    expect(await find("nothing")).toEqual([message.id]);
+  });
+});
+
+describe("files", () => {
+  const upload = (app: ReturnType<typeof setup>["app"], cookie: string, data: BodyInit, type = "image/png", name = "a.png") =>
+    app.request(`/api/files?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: { cookie, "content-type": type },
+      body: data,
+    });
+
+  it("attaches uploads to a message, visible only where the message is", async () => {
+    const { app, call, a, b, eve, dm, filesDir } = await trio();
+    const { attachment } = await (await upload(app, a, "pixels")).json();
+    expect((await call(b, `/api/files/${attachment.id}`)).status).toBe(404); // not sent yet
+
+    const body = { body: "", clientId: "f1", attachmentIds: [attachment.id] };
+    const { message } = await (await call(a, `/api/channels/${dm}/messages`, body)).json();
+    expect(message.attachments).toEqual([{ id: attachment.id, name: "a.png", type: "image/png", size: 6 }]);
+    const got = await call(b, `/api/files/${attachment.id}`);
+    expect(await got.text()).toBe("pixels");
+    expect((await call(eve, `/api/files/${attachment.id}`)).status).toBe(404);
+
+    await call(a, `/api/messages/${message.id}`, undefined, "DELETE");
+    expect((await call(b, `/api/files/${attachment.id}`)).status).toBe(404);
+    expect(readdirSync(filesDir)).toEqual([]);
+  });
+
+  it("never serves scriptable files as pages", async () => {
+    const { app, call, a } = await trio();
+    for (const type of ["image/svg+xml", "text/html"]) {
+      const { attachment } = await (await upload(app, a, "<script>", type, "x.svg")).json();
+      const res = await call(a, `/api/files/${attachment.id}`);
+      expect(res.headers.get("content-type")).toBe("application/octet-stream");
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment/);
+    }
+  });
+
+  it("rejects other people's uploads, reuse, empty files and oversized files", async () => {
+    const { app, call, a, b, ch, filesDir } = await trio();
+    const { attachment } = await (await upload(app, a, "x")).json();
+    const sendWith = (who: string, clientId: string) =>
+      call(who, `/api/channels/${ch}/messages`, { body: "", clientId, attachmentIds: [attachment.id] });
+    expect((await sendWith(b, "1")).status).toBe(400);
+    expect((await sendWith(a, "2")).status).toBe(201);
+    expect((await sendWith(a, "3")).status).toBe(400);
+    expect((await upload(app, a, "")).status).toBe(400);
+    expect((await upload(app, a, new Uint8Array(25 * 1024 * 1024 + 1))).status).toBe(413);
+    expect(readdirSync(filesDir)).toEqual([attachment.id]);
   });
 });

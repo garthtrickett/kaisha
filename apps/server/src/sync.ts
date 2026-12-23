@@ -2,25 +2,31 @@
  * Sync slice: the event log and live delivery.
  *
  * Writers call `recordEvent` inside their write transaction, then broadcast
- * the returned frame after commit. A connecting client passes the last seq it
- * applied and first receives everything after it, then live frames.
+ * the result after commit. A connecting client passes the last seq it applied
+ * and first receives everything after it, then live frames. Events with an
+ * audience reach only those users, so a client's seqs can have holes.
  */
 import { ServerEvent, type SyncFrame } from "@kaisha/protocol";
 import type { WebSocket } from "ws";
 import type { Db } from "./db";
 
+/** User ids allowed to see an event; null means everyone. */
+export type Audience = readonly string[] | null;
+
+export type Recorded = Readonly<{ frame: SyncFrame; audience: Audience }>;
+
 export interface Broadcaster {
-  broadcast(frame: SyncFrame): void;
+  broadcast(recorded: Recorded): void;
 }
 
 /** Larger gaps are cheaper to serve as a fresh snapshot. */
 export const MAX_BACKLOG = 1000;
 
-export function recordEvent(db: Db, event: ServerEvent): SyncFrame {
+export function recordEvent(db: Db, event: ServerEvent, audience: Audience = null): Recorded {
   const { seq } = db
-    .prepare("INSERT INTO events (event, created_at) VALUES (?, ?) RETURNING seq")
-    .get(JSON.stringify(event), Date.now()) as { seq: number };
-  return { type: "event", seq, event };
+    .prepare("INSERT INTO events (event, audience, created_at) VALUES (?, ?, ?) RETURNING seq")
+    .get(JSON.stringify(event), audience && JSON.stringify(audience), Date.now()) as { seq: number };
+  return { frame: { type: "event", seq, event }, audience };
 }
 
 export function currentSeq(db: Db): number {
@@ -28,32 +34,46 @@ export function currentSeq(db: Db): number {
   return row.seq ?? 0;
 }
 
-/** Frames after `after`, or a reset when the gap is too large or the cursor is from the future. */
-export function backlog(db: Db, after: number): readonly SyncFrame[] {
-  if (after > currentSeq(db)) return [{ type: "reset" }];
+/**
+ * Frames after `after` that this user may see. A reset when the gap is too
+ * large, the cursor is from the future, or an old event no longer parses.
+ */
+export function backlog(db: Db, after: number, userId: string): readonly SyncFrame[] {
+  const reset: readonly SyncFrame[] = [{ type: "reset" }];
+  if (after > currentSeq(db)) return reset;
   const rows = db
-    .prepare("SELECT seq, event FROM events WHERE seq > ? ORDER BY seq LIMIT ?")
-    .all(after, MAX_BACKLOG + 1) as { seq: number; event: string }[];
-  if (rows.length > MAX_BACKLOG) return [{ type: "reset" }];
-  return rows.map((r) => ({ type: "event", seq: r.seq, event: ServerEvent.parse(JSON.parse(r.event)) }));
+    .prepare(
+      `SELECT seq, event FROM events
+       WHERE seq > ? AND (audience IS NULL OR EXISTS (SELECT 1 FROM json_each(audience) WHERE value = ?))
+       ORDER BY seq LIMIT ?`,
+    )
+    .all(after, userId, MAX_BACKLOG + 1) as { seq: number; event: string }[];
+  if (rows.length > MAX_BACKLOG) return reset;
+  const frames: SyncFrame[] = [];
+  for (const r of rows) {
+    const event = ServerEvent.safeParse(JSON.parse(r.event));
+    if (!event.success) return reset;
+    frames.push({ type: "event", seq: r.seq, event: event.data });
+  }
+  return frames;
 }
 
-/** Fans frames out to every connected socket. */
+/** Fans frames out to the connected sockets allowed to see them. */
 export class Hub implements Broadcaster {
-  private readonly sockets = new Set<WebSocket>();
+  private readonly sockets = new Map<WebSocket, string>();
 
   /**
    * Sends the backlog then subscribes the socket. Both happen synchronously,
    * so no write (which runs on a later tick) can slip between them.
    */
-  accept(db: Db, ws: WebSocket, after: number | null): void {
-    const frames = after === null ? [] : backlog(db, after);
+  accept(db: Db, ws: WebSocket, userId: string, after: number | null): void {
+    const frames = after === null ? [] : backlog(db, after, userId);
     for (const frame of frames) ws.send(JSON.stringify(frame));
     if (frames.some((f) => f.type === "reset")) {
       ws.close(4000, "reset");
       return;
     }
-    this.sockets.add(ws);
+    this.sockets.set(ws, userId);
     let alive = true;
     ws.on("pong", () => (alive = true));
     const ping = setInterval(() => {
@@ -68,10 +88,10 @@ export class Hub implements Broadcaster {
     ws.on("error", () => ws.terminate());
   }
 
-  broadcast(frame: SyncFrame): void {
+  broadcast({ frame, audience }: Recorded): void {
     const data = JSON.stringify(frame);
-    for (const ws of this.sockets) {
-      if (ws.readyState === ws.OPEN) ws.send(data);
+    for (const [ws, userId] of this.sockets) {
+      if (ws.readyState === ws.OPEN && (!audience || audience.includes(userId))) ws.send(data);
     }
   }
 }

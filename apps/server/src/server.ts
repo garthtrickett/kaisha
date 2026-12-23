@@ -5,13 +5,15 @@ import { relative } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { SESSION_COOKIE } from "@kaisha/protocol";
+import type { Context } from "hono";
 import { WebSocketServer } from "ws";
 import { createApp, type AppDeps } from "./app";
 import { revokeDisallowedSessions, userForToken } from "./auth";
-import { ensureDefaultChannel } from "./chat";
+import { deleteAbandonedFiles, ensureDefaultChannel } from "./chat";
+import { createNotify } from "./push";
 import { Hub } from "./sync";
 
-export interface ServerOptions extends Omit<AppDeps, "live"> {
+export interface ServerOptions extends Omit<AppDeps, "live" | "notify"> {
   port: number;
   host: string;
   /** Built web app to serve, if present. */
@@ -48,13 +50,18 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
   ensureDefaultChannel(db);
   revokeDisallowedSessions(db, opts.allowedEmails, opts.devLogin);
 
+  deleteAbandonedFiles(db, opts.filesDir);
+
   const hub = new Hub();
-  const app = createApp({ ...opts, live: hub });
+  const app = createApp({ ...opts, live: hub, notify: createNotify(db, opts.appUrl) });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     const root = relative(process.cwd(), opts.webDist);
-    app.use("/*", serveStatic({ root }));
-    app.get("*", serveStatic({ path: `${root}/index.html` }));
+    // Built assets have content hashes in their names; everything else must be rechecked after a deploy.
+    const onFound = (path: string, c: Context) =>
+      c.header("cache-control", path.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+    app.use("/*", serveStatic({ root, onFound }));
+    app.get("*", serveStatic({ path: `${root}/index.html`, onFound }));
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -73,9 +80,10 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
       if (url.pathname !== "/ws") return reject("404 Not Found");
       if (!sameOrigin(req)) return reject("403 Forbidden");
       const token = cookie(req, SESSION_COOKIE);
-      if (!token || !userForToken(db, token)) return reject("401 Unauthorized");
+      const user = token ? userForToken(db, token) : null;
+      if (!user) return reject("401 Unauthorized");
       const after = parseAfter(url.searchParams.get("after"));
-      wss.handleUpgrade(req, socket, head, (ws) => hub.accept(db, ws, after));
+      wss.handleUpgrade(req, socket, head, (ws) => hub.accept(db, ws, user.id, after));
     });
   });
 }

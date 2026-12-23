@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, chat, sync (+ issues, inbox, email later)
+apps/server         vertical slices: auth, chat, issues, push, sync (+ inbox, email later)
 apps/web            React UI that renders from the client's state
 ```
 
@@ -58,8 +58,20 @@ runs actions (I/O), feeds results to `present`, and executes the effects
 Every server write appends to an event log (`events` table) in the same
 transaction and broadcasts `{ seq, event }`. Clients track the last applied
 `seq` and reconnect with `/ws?after=<seq>` to receive what they missed.
-Sends are optimistic: the client queues a pending message with a `clientId`;
-the server dedupes on `(author, clientId)` so retries are safe.
+
+- **Private events carry an audience.** Anything about a DM must pass the
+  channel's `members` to `recordEvent`, and every read must go through
+  `channelFor`. Clients therefore see holes in `seq`; that's normal.
+- **Newest version wins.** Messages and issues have a `version` that grows with
+  every change, so events, pages and responses can arrive in any order.
+- **Sends are optimistic.** The client queues a pending message with a
+  `clientId`; the server dedupes on `(author, clientId)` so retries are safe.
+  They go one at a time, to keep their order.
+- **So are changes** (edits, reactions, issue fields). They're laid over
+  confirmed data by the selectors and dropped if the server refuses. Each sets
+  a value rather than toggling it, so repeating one is safe.
+
+Issue comments are chat messages in a channel of kind `issue`.
 
 ## Commands
 
@@ -67,5 +79,5 @@ the server dedupes on `(author, clientId)` so retries are safe.
 npm install
 npm run dev        # server :8787 (dev login on) + Vite :5173
 npm test           # vitest
-npm run typecheck
+npm run check      # typecheck, tests and build, in parallel
 ```

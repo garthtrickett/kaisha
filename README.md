@@ -4,6 +4,14 @@ An all-in-one app for running a company: chat, issues and (soon) email in one pl
 
 Early days. We're building it for our own team first.
 
+**Working now**
+
+- Chat: channels, direct messages, threads, mentions, reactions, files, search and phone notifications
+- Issues: list and board, comments, labels, and turning a message into an issue
+- Works through dropped connections, and on phones as a home-screen app
+
+**Next:** one inbox for everything that needs you, then email.
+
 ## Run it locally
 
 Needs Node 22.13 or newer.
@@ -27,7 +35,9 @@ KAISHA_MAIL_FROM="Kaisha <kaisha@example.com>" \
 npm start
 ```
 
-Put a proxy that handles HTTPS (such as Caddy) in front of port 8787.
+Put a proxy that handles HTTPS (such as Caddy) in front of port 8787. Phone notifications need HTTPS.
+
+Back up the database and the uploads folder together.
 
 | Variable | What it does |
 |---|---|
@@ -36,5 +46,6 @@ Put a proxy that handles HTTPS (such as Caddy) in front of port 8787.
 | `KAISHA_SMTP_URL` | Mail server for sign-in links. Without it, links are printed to the console. |
 | `KAISHA_MAIL_FROM` | Sender of those emails. |
 | `KAISHA_DB` | Database file. Defaults to `data/kaisha.db`. |
+| `KAISHA_FILES` | Folder for uploads. Defaults to `files` next to the database. |
 | `PORT`, `HOST` | Where the server listens. Defaults to `127.0.0.1:8787`. |
 | `KAISHA_DEV_LOGIN` | `1` lets anyone sign in as any name. Never set this in production. |
