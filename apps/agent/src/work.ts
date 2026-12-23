@@ -1,5 +1,6 @@
 /** Handles one thing that needs the agent: gather what it's about, let the model decide, then do that. */
-import { ISSUE_PREFIX, type InboxItem, type IssuePatch, type Snapshot, type TeamInboxItem } from "@kaisha/protocol";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ISSUE_PREFIX, type InboxItem, type IssuePatch, type Message, type Snapshot, type TeamInboxItem } from "@kaisha/protocol";
 import { ApiError, type Api } from "./api";
 import { customerOf, issuesNamed, supportTask, teamTask, type IssueChange, type NewIssue, type Task } from "./prompt";
 
@@ -90,10 +91,20 @@ function placeOf(s: Snapshot, item: TeamInboxItem) {
   return { issue, parentId, name: issue ? `${ISSUE_PREFIX}-${issue.number}` : isOpenChannel ? `#${channel?.name}` : "a direct conversation" };
 }
 
+/** A voice note arrives before its transcript does. Waits for that, but not forever. */
+async function writtenOut(load: () => Promise<readonly Message[]>): Promise<readonly Message[]> {
+  const until = Date.now() + 5 * 60_000;
+  for (;;) {
+    const messages = await load();
+    if (Date.now() > until || messages.every((m) => m.attachments.every((a) => a.state === "ready"))) return messages;
+    await sleep(2000);
+  }
+}
+
 async function handleTeam({ api, think, knowledge }: Deps, s: Snapshot, item: TeamInboxItem): Promise<void> {
   if (!isPerson(s, item.actorId)) return;
   const { issue, parentId, name } = placeOf(s, item);
-  const all = item.threadId ? await api.thread(item.channelId, item.threadId) : await api.recent(item.channelId, RECENT);
+  const all = await writtenOut(() => (item.threadId ? api.thread(item.channelId, item.threadId) : api.recent(item.channelId, RECENT)));
   // Up to the message this is about: a busy channel has moved on by now.
   const { cause } = item;
   const end = cause.kind === "message" ? all.findIndex((m) => m.id === cause.messageId) : -1;

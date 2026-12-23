@@ -121,10 +121,12 @@ ever changed in Gmail, and nothing is deleted. Changes made here are saved as
 
 `apps/server/src/files` stores uploads. A file is sent straight away, in the state
 `processing` if it's video or audio, and `work.ts` prepares those one at a time.
-The message then changes like any other, so everyone sees it become ready.
+The message then changes like any other, so everyone sees it become ready. Last comes
+the transcript, which is what agents read and search finds (`describeFile`, `wordsOf`).
 
-- **Uploaded files are hostile.** ffmpeg only ever meets them in a sealed container
+- **Uploaded files are hostile.** ffmpeg and the speech model only ever meet them in a sealed container
   (`tools.ts`, image `deploy/media`). Browsers only open what `showAs` allows.
+- Speech is written out on our own server. Don't send recordings to anyone else.
 - Converting replaces the original, and drops where it was filmed.
 - Without `KAISHA_MEDIA_IMAGE`, as in `npm run dev`, files stay as they came.
   Tests pass `setup({ media })`.

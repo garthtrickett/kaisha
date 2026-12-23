@@ -24,6 +24,7 @@ export const Probe = z.object({
       }),
     )
     .default([]),
+  format: z.object({ duration: z.coerce.number().optional() }).default({}),
 });
 export type Probe = z.infer<typeof Probe>;
 
@@ -47,5 +48,18 @@ export function conversionFor(probe: Probe): Conversion | "plays as is" | "unpla
   if (PLAYS_AS_IS.has(audio.codec_name ?? "")) return "plays as is";
   return { type: "audio/mp4", extension: "m4a", args: ["-map", "0:a:0", ...sound, ...always] };
 }
+
+/** Writing out longer ones would take the server hours. */
+const MAX_TRANSCRIBED_S = 20 * 60;
+
+export const isWorthTranscribing = ({ streams, format }: Probe): boolean =>
+  streams.some((s) => s.codec_type === "audio") && (format.duration ?? 0) <= MAX_TRANSCRIBED_S;
+
+/** Lines of what was said, without descriptions like [BLANK_AUDIO] or (music). Null if that leaves nothing. */
+export const cleanTranscript = (raw: string): string | null =>
+  raw
+    .replace(/\[[^\]]*\]|\([^)]*\)|♪/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || null;
 
 export const renamed = (name: string, extension: string): string => `${name.replace(/\.[^.]{1,5}$/, "")}.${extension}`;

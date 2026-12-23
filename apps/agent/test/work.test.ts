@@ -1,5 +1,6 @@
 import type { AgentAccess, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
+import type { MediaTools } from "../../server/src/files";
 import { setup } from "../../server/test/helpers";
 import { createApi } from "../src/api";
 import type { IssueChange, SupportDecision, Task, TeamDecision } from "../src/prompt";
@@ -20,8 +21,8 @@ const change = (number: number, over: Partial<IssueChange>): IssueChange => ({
 });
 
 /** The agent at work in a real Kaisha, with only the model replaced. */
-async function office(access: AgentAccess = { support: "draft", email: false }) {
-  const t = setup();
+async function office(access: AgentAccess = { support: "draft", email: false }, media?: MediaTools) {
+  const t = setup({ media });
   const alice = await t.login("alice");
   const made = await (await t.call(alice, "/api/agents", { name: "helper", access })).json();
   const api = createApi((path, init) => t.app.request(path, init), made.key);
@@ -59,6 +60,25 @@ describe("the agent on duty", () => {
     const { messages } = await (await call(alice, `/api/channels/${general}/messages?parentId=${message.id}`)).json();
     expect(messages).toMatchObject([{ authorId: id, body: "It answers phones." }]);
     expect(await inbox()).toEqual([]);
+  });
+
+  it("waits until a voice note is written out", async () => {
+    let say = (_words: string): void => {};
+    const { app, alice, call, id, mind, tasks, work } = await office(undefined, {
+      probe: async () => ({ streams: [{ codec_type: "audio", codec_name: "mp3" }], format: {} }),
+      convert: async () => {},
+      transcribe: () => new Promise((resolve) => (say = resolve)),
+    });
+    const { channel } = await (await call(alice, "/api/dms", { userId: id })).json();
+    const { attachment } = await (await app.request("/api/files?name=Voice%20note", { method: "POST", headers: { cookie: alice, "content-type": "audio/mpeg" }, body: "x" })).json();
+    await call(alice, `/api/channels/${channel.id}/messages`, { body: "", clientId: "v", attachmentIds: [attachment.id] });
+    mind.decision = { ...NOTHING, message: "On it." };
+    const working = work();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(tasks).toEqual([]);
+    say("Please close the old issue.");
+    await working;
+    expect(tasks[0]!.prompt).toContain('in which is said: "Please close the old issue."');
   });
 
   it("answers in place in direct conversations and on issues", async () => {

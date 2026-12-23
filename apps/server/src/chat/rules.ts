@@ -1,5 +1,5 @@
 /** Pure chat decisions. */
-import { ISSUE_PREFIX, type Message, type MessagePage } from "@kaisha/protocol";
+import { ISSUE_PREFIX, wordsOf, type Message, type MessagePage } from "@kaisha/protocol";
 import type { InboxEntry } from "../inbox";
 
 /** Why `parent` can't take a reply in `channelId`, or null if it can. */
@@ -75,7 +75,7 @@ export function notificationFor(message: Message, authorName: string, place: Pla
       : place.kind === "issue"
         ? `${authorName} on ${ISSUE_PREFIX}-${issueNumberOf(place)}`
         : `${authorName} in #${place.name}`;
-  const body = message.body || message.attachments.map((a) => a.name).join(", ");
+  const body = wordsOf(message);
   return {
     title,
     body: body.length > 200 ? `${body.slice(0, 199)}…` : body,

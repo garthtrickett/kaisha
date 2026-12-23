@@ -184,7 +184,8 @@ export function searchMessages(db: Db, userId: string, query: string): Message[]
   const rows = db
     .prepare(
       `${MESSAGE_SELECT} JOIN channels c ON c.id = m.channel_id
-       WHERE m.id IN (SELECT id FROM message_search WHERE message_search MATCH ?)
+       WHERE (m.id IN (SELECT id FROM message_search WHERE message_search MATCH ?1)
+           OR m.id IN (SELECT f.message_id FROM transcript_search s JOIN files f ON f.id = s.file_id WHERE transcript_search MATCH ?1))
          AND m.deleted_at IS NULL AND ${VISIBLE}
        ORDER BY m.id DESC LIMIT 30`,
     )

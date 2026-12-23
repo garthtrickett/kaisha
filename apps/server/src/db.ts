@@ -333,6 +333,16 @@ const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE files ADD COLUMN state TEXT NOT NULL DEFAULT 'ready';
   `,
+  `
+  ALTER TABLE files ADD COLUMN transcript TEXT;
+  CREATE VIRTUAL TABLE transcript_search USING fts5(file_id UNINDEXED, transcript, tokenize = 'porter unicode61');
+  CREATE TRIGGER transcript_search_update AFTER UPDATE OF transcript ON files WHEN new.transcript IS NOT NULL BEGIN
+    INSERT INTO transcript_search (file_id, transcript) VALUES (new.id, new.transcript);
+  END;
+  CREATE TRIGGER transcript_search_delete AFTER DELETE ON files WHEN old.transcript IS NOT NULL BEGIN
+    DELETE FROM transcript_search WHERE file_id = old.id;
+  END;
+  `,
 ];
 
 export function openDb(path: string): Db {

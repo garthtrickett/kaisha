@@ -31,6 +31,7 @@ import {
   type Message,
   type SupportMessage,
   type User,
+  describeFile,
 } from "@kaisha/protocol";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
@@ -108,7 +109,7 @@ const issueLine = (s: Snapshot, i: Issue): string =>
   `${keyOf(i)} [${[i.status, i.priority !== "none" && `${i.priority} priority`, i.assigneeId ? `for ${nameOf(s, i.assigneeId)}` : "unassigned", ...i.labels].filter(Boolean).join(", ")}] ${i.title}`;
 
 function messageLine(s: Snapshot, m: Message): string {
-  const files = m.attachments.map((a) => ` [file: ${a.name}]`).join("");
+  const files = m.attachments.map((a) => ` ${describeFile(a)}`).join("");
   const replies = m.replyCount ? `, ${m.replyCount} ${m.replyCount === 1 ? "reply" : "replies"}` : "";
   return `[${time(m.createdAt)}] ${nameOf(s, m.authorId)}: ${m.deletedAt ? "(deleted)" : m.body}${files} (id ${m.id}${replies})`;
 }

@@ -1,5 +1,5 @@
 /** Pure: what the model is told, and what it may answer. */
-import { ISSUE_PREFIX, IssuePriority, IssueStatus, MAX_MESSAGE_LENGTH, type Issue, type Message, type Snapshot, type SupportMessage } from "@kaisha/protocol";
+import { ISSUE_PREFIX, IssuePriority, IssueStatus, MAX_MESSAGE_LENGTH, describeFile, type Issue, type Message, type Snapshot, type SupportMessage } from "@kaisha/protocol";
 import { z } from "zod";
 
 const text = z.string().max(MAX_MESSAGE_LENGTH).nullable();
@@ -73,7 +73,7 @@ function system(s: Snapshot, knowledge: string): string {
     .map((u) => (u.id === s.me.id ? `${u.name} (you)` : u.agentOf ? `${u.name} (agent)` : u.name));
   return `You are "${s.me.name}", an AI agent on a small team that uses Kaisha for chat, issues and customer support. The team: ${people.join(", ")}.
 
-You have no tools beyond the fields you return, which are carried out right after you answer. You can't look anything up or check whether something works, so never say you did, checked or will do anything else. If you don't know, say so.
+You have no tools beyond the fields you return, which are carried out right after you answer. You can't look anything up or check whether something works, so never say you did, checked or will do anything else. If you don't know, say so. You can't open files, except that recordings are written out for you, by a computer that mishears names.
 
 Write like a helpful colleague: short, plain and specific. No headings, no sign-off.
 
@@ -103,7 +103,7 @@ export function teamTask(
   const linesOf = (messages: readonly Message[]) =>
     messages
       .filter((m) => !m.deletedAt)
-      .map((m) => `[${time(m.createdAt)}] ${nameOf(m.authorId)}: ${m.body}${m.attachments.map((a) => ` (file you can't open: ${a.name})`).join("")}`);
+      .map((m) => `[${time(m.createdAt)}] ${nameOf(m.authorId)}: ${m.body}${m.attachments.map((a) => ` ${describeFile(a)}`).join("")}`);
   const lines = linesOf(about.messages);
   const forYou = about.assigned ? undefined : lines[lines.length - 1];
   const describe = (i: Issue, comments: readonly Message[]) =>
