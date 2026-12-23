@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, mentions, support, push, sync
+apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, mentions, resources, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/android        the Android app: a shell around the web app
 apps/web            React UI that renders from the client's state, and the customers' support page
@@ -107,15 +107,28 @@ marking it done never hides something newer.
 
 ## Mentions
 
-Typing `@` suggests people, issues and customers (`MentionArea`, `mentions.ts` in `apps/web`), and
-`/api/mentions` finds where an issue or a customer is named.
+Typing `@` suggests people, issues, customers and resources (`MentionArea`, `mentions.ts` in `apps/web`), and
+`/api/mentions` finds where one is named.
 
-- **Customers are kept in text by id**, as `<company:id>`, `<person:id>` or `<request:id>`, and shown
-  by name. Agents without support access can read that text, so never store the name with it. The
+- **Customers and resources are kept in text by id**, as `<company:id>`, `<person:id>`, `<request:id>`
+  or `<resource:id>`, and shown by name. Agents without support access can read that text, so never store the name with it. The
   web app turns names into ids when sending (`toStored`) and back when editing (`toTyped`).
-- Where text can't link, like notifications and previews, use `withCustomerNames` or `readable`.
+- Where text can't link, like notifications and previews, use `withNames` or `readable`.
   Agents get `forAgent`.
 - A reply or draft to a customer is refused if it has one in it.
+
+## Markdown and resources
+
+Issue descriptions and resources (`resources.ts`, the team's documents) are Markdown. Messages aren't.
+
+- `Markdown.tsx` draws what `marked` parsed as React elements. Never turn it into HTML: agents write
+  it too. Pictures show as links, as loading one tells its host that it was read.
+- `MarkdownEditor.tsx` styles the text while it's written and keeps every `#` and `**` in sight.
+  What gets which style is decided in `marks.ts`. It's a chunk of its own, so use `LazyEditor`.
+- **Text is saved during pauses, and never over someone else's.** A save says which version it's
+  `basedOn`. If the text changed since, the server refuses and the user decides. A new title
+  doesn't get in the way of that.
+- Every save holds the whole text, so the event log keeps only a resource's latest one.
 
 ## Alerts
 

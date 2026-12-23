@@ -1,24 +1,32 @@
-import { selectCustomerName, selectIssue, type KaishaClient, type State } from "@kaisha/client";
-import type { CustomerRef } from "@kaisha/protocol";
+import { selectRefName, selectIssue, type KaishaClient, type State } from "@kaisha/client";
+import { unnamed, type Ref } from "@kaisha/protocol";
 import { memo, useMemo } from "react";
 import { tokenize } from "./format";
-import { companyUrl, issueUrl, supportUrl } from "./route";
+import { companyUrl, issueUrl, resourceUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
-const customerUrl = (s: State, { kind, id }: CustomerRef): string =>
-  kind === "request" ? supportUrl(id) : companyUrl(kind === "company" ? id : (s.contacts[id]?.companyId ?? ""));
+const refUrl = (s: State, { kind, id }: Ref): string =>
+  kind === "resource" ? resourceUrl(id) : kind === "request" ? supportUrl(id) : companyUrl(kind === "company" ? id : (s.contacts[id]?.companyId ?? ""));
 
-/** Message and issue text with links, code, @mentions, issues and customers. */
-export const Body = memo(function Body({ client, text }: { client: KaishaClient; text: string }) {
+type Text = { client: KaishaClient; text: string };
+
+export const Body = (props: Text) => (
+  <div className="body">
+    <Named {...props} />
+  </div>
+);
+
+/** Text with links, code, @mentions, issues, customers and resources. */
+export const Named = memo(function Named({ client, text }: Text) {
   const names = useSelector(client, (s) => Object.values(s.users).map((u) => u.name.toLowerCase()));
   const myName = useSelector(client, (s) => s.me?.name.toLowerCase());
   const tokens = useMemo(() => tokenize(text), [text]);
-  /** What the issues and customers in it are called now, by token. */
+  /** What the issues and others in it are called now, by token. */
   const titles = useSelector(client, (s) =>
-    tokens.map((t) => (t.kind === "issue" ? selectIssue(s, t.number)?.title : t.kind === "customer" ? selectCustomerName(s, t.customer) : null)),
+    tokens.map((t) => (t.kind === "issue" ? selectIssue(s, t.number)?.title : t.kind === "ref" ? selectRefName(s, t.ref) : null)),
   );
   return (
-    <div className="body">
+    <>
       {tokens.map((t, i) => {
         switch (t.kind) {
           case "text":
@@ -39,10 +47,10 @@ export const Body = memo(function Body({ client, text }: { client: KaishaClient;
                 {t.text} {titles[i]}
               </a>
             );
-          case "customer":
-            if (!titles[i]) return t.text;
+          case "ref":
+            if (!titles[i]) return unnamed(t.ref);
             return (
-              <a key={i} className="mention" href={customerUrl(client.getState(), t.customer)}>
+              <a key={i} className="mention" href={refUrl(client.getState(), t.ref)}>
                 {titles[i]}
               </a>
             );
@@ -57,6 +65,6 @@ export const Body = memo(function Body({ client, text }: { client: KaishaClient;
           }
         }
       })}
-    </div>
+    </>
   );
 });

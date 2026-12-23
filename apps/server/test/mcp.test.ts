@@ -182,4 +182,22 @@ describe("MCP", () => {
     expect(await blind.use("read_messages", { conversation: "#general" })).toContain(`${hidden.acme}> called`);
     expect(await blind.use("find_mentions", { of: `${hidden.acme}>` })).toMatch(/^ERROR: You don't have access to customers/);
   });
+
+  it("reads and writes resources a passage at a time", async () => {
+    const { use, snapshot, call, alice } = await world();
+    expect(await use("list_resources")).toBe("None yet.");
+    expect(await use("create_resource", { title: "How we deploy", body: "# Steps\n\n1. Test\n2. Ship" })).toMatch(/^Added <resource:\w+\|How we deploy>\nhttp:\/\/kaisha.test\/#\/resources\/\w+$/);
+    expect(await use("edit_resource", { resource: "how we deploy", find: "1. Test", replace: "1. Test it", append: "Then rest." })).toMatch(/^Changed How we deploy/);
+    expect(await use("read_resource", { resource: "How we deploy" })).toMatch(/changed by helper[\s\S]*\n\n# Steps\n\n1\. Test it\n2\. Ship\n\nThen rest\.$/);
+    expect(await use("edit_resource", { resource: "How we deploy", find: "Fly", replace: "" })).toMatch(/^ERROR: That passage isn't in there/);
+    expect(await use("edit_resource", { resource: "How we deploy", find: "t", replace: "" })).toMatch(/^ERROR: That passage is in there \d+ times/);
+    expect(await use("edit_resource", { resource: "Other", title: "X" })).toMatch(/^ERROR: There's no resource Other/);
+    expect(await use("search", { query: "steps ship" })).toMatch(/Resources:\n<resource:\w+\|How we deploy>/);
+    const [made] = (await snapshot()).resources;
+    await call(alice, "/api/resources", { title: "By alice", body: `See <resource:${made!.id}>` });
+    expect(await use("read_resource", { resource: "By alice" })).toContain(`See <resource:${made!.id}|How we deploy>`);
+    expect(await use("find_mentions", { of: `<resource:${made!.id}>` })).toContain("By alice");
+    expect(await use("delete_resource", { resource: "By alice" })).toMatch(/^ERROR: Agents can only delete/);
+    expect(await use("delete_resource", { resource: made!.id })).toBe("Deleted How we deploy.");
+  });
 });

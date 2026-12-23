@@ -20,11 +20,13 @@ import {
   MentionsResponse,
   MessagePage,
   MessageResponse,
+  ResourceResponse,
   SearchResponse,
   Snapshot,
   SupportMessageResponse,
   SupportMessagesResponse,
   UpdateIssueRequest,
+  CreateResourceRequest,
   type CodeChange,
   type CodeRepo,
   type Conversation,
@@ -32,6 +34,7 @@ import {
   type Issue,
   type Message,
   type NamedIn,
+  type Resource,
   type SupportMessage,
   type User,
   describeFile,
@@ -188,8 +191,21 @@ const customersText = (s: Snapshot): string =>
     "None yet.",
   );
 
+const resourceLine = (s: Snapshot, r: Resource): string =>
+  `${forAgent(s, refTo({ kind: "resource", id: r.id }))} (changed by ${nameOf(s, r.editorId)}, ${time(r.updatedAt)})`;
+
+/** By its id, as written in text or alone, or by its title. */
+function findResource(s: Snapshot, name: string): Resource {
+  const wanted = name.trim().replace(/^<?resource:([a-z0-9]+).*$/, "$1");
+  const found = s.resources.filter((r) => r.id === wanted || r.title.toLowerCase() === wanted.toLowerCase());
+  if (!found.length) throw new Problem(`There's no resource ${name}. list_resources shows them.`);
+  if (found.length > 1) throw new Problem(`Several resources are called ${name}. Pass the id of one: ${found.map((r) => r.id).join(", ")}.`);
+  return found[0]!;
+}
+
 function namedLine(s: Snapshot, m: NamedIn): string {
   if (m.kind === "issue") return `Description of ${issueLine(s, m.issue)}`;
+  if (m.kind === "resource") return `In ${resourceLine(s, m.resource)}`;
   if (m.kind === "message") return `${placeOf(s, m.message.channelId)}${m.message.parentId ? `, thread ${m.message.parentId}` : ""} ${messageLine(s, m.message)}`;
   const request = s.conversations.find((r) => r.id === m.note.conversationId);
   return `On request ${m.note.conversationId}${request ? ` ${supportLine(s, request, m.note)}` : ""}`;
@@ -214,11 +230,13 @@ const instructions = (s: Snapshot, access: AgentAccess): string => {
   const person = nameOf(s, s.me.agentOf);
   return `Kaisha is where this team keeps its issues and talks. You're a teammate there called ${s.me.name}, an agent of ${person}'s, and what you write appears under your name. When the person you're working with says "me", in Kaisha they're most likely ${person}.
 
+Resources are the team's documents, like how-tos and plans, in Markdown. Descriptions of issues are Markdown too.
+
 Use it when they mention Kaisha, an issue like ${ISSUE_PREFIX}-1, their issues, or telling the team something. Before opening an issue, search for one that's already there. When you work on an issue, set it to in_progress, and when it's finished set it to done with a comment saying what was done. Don't post in channels unless asked: everyone sees it.
 
 Work on short branches that land on the main branch within a day. To start an issue: assign it to yourself, then \`git fetch origin && git switch -c kai-7 origin/main\` (in a worktree if others use that checkout). Name the branch kai-7 and nothing more, as the title may be private. Push early: that sets it to in_progress, and get_issue shows the branch and its test results. When the work is done and pushed, land_branch puts it on the main branch and finishes the issue. If a main branch is broken, fixing it comes before anything else there. Never merge or push to the main branch yourself for an issue. If the repository isn't connected to Kaisha, do these steps in git and update the issue by hand.
 
-${access.support === "none" ? "In text, <company:id>, <person:id> and <request:id> stand for customers, which you have no access to. Leave them as they are." : "In text for the team, customers are written as <company:id>, <person:id> and <request:id>, and people see their name. You get the name after a |. list_customers and list_requests have the ids. Never write one in a reply to a customer."}
+${access.support === "none" ? "In text, <resource:id> links to a resource, and <company:id>, <person:id> and <request:id> stand for customers, which you have no access to. Leave them as they are." : "In text for the team, customers are written as <company:id>, <person:id> and <request:id>, and resources as <resource:id>. People see their name, and you get it after a |. list_customers, list_requests and list_resources have the ids. Never write one in a reply to a customer."}
 ${access.support === "none" ? "" : `
 Customers' requests for help are here too. You draft replies and a person sends them. Say only what you know to be true, and don't promise dates or features. Leave patients' details out of everything you write.
 `}
@@ -353,6 +371,79 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
     },
   );
 
+  const resourceName = z.string().describe("Its title, or its id as list_resources shows it");
+  const savedResource = (r: Resource) => `${resourceLine(s, r)}\n${appUrl}/#/resources/${r.id}`;
+
+  server.registerTool(
+    "list_resources",
+    { description: "The team's documents: how-tos, plans, notes to keep.", annotations: READS },
+    () => say(listOr([...s.resources].sort((a, b) => a.title.localeCompare(b.title)).map((r) => resourceLine(s, r)), "None yet.")),
+  );
+
+  server.registerTool(
+    "read_resource",
+    { description: "One of the team's documents in full, in Markdown.", inputSchema: z.object({ resource: resourceName }), annotations: READS },
+    ({ resource }) => {
+      const found = findResource(s, resource);
+      return say(`${savedResource(found)}\n\n${forAgent(s, found.body) || "(empty)"}`);
+    },
+  );
+
+  server.registerTool(
+    "create_resource",
+    {
+      description: "Adds a document for the whole team, in Markdown. Look at list_resources first, in case there's one to add to.",
+      inputSchema: z.object({ title: CreateResourceRequest.shape.title, body: CreateResourceRequest.shape.body }),
+      annotations: WRITES,
+    },
+    async ({ title, body }) => {
+      const { resource } = await call("/api/resources", ResourceResponse, "POST", { title, body });
+      return say(`Added <resource:${resource.id}|${title}>\n${appUrl}/#/resources/${resource.id}`);
+    },
+  );
+
+  server.registerTool(
+    "edit_resource",
+    {
+      description: "Changes a document: replaces one passage, adds to the end, or changes the title. Read it first.",
+      inputSchema: z.object({
+        resource: resourceName,
+        title: CreateResourceRequest.shape.title.optional(),
+        find: z.string().min(1).optional().describe("A passage exactly as read_resource shows it, that's in there once"),
+        replace: z.string().optional().describe("What goes in its place. Empty removes it"),
+        append: z.string().min(1).optional(),
+      }),
+      annotations: WRITES,
+    },
+    async ({ resource: name, title, find, replace, append }) => {
+      const found = findResource(s, name);
+      if ((find === undefined) !== (replace === undefined)) throw new Problem("Pass find and replace together.");
+      const text = forAgent(s, found.body);
+      const parts = find === undefined ? null : text.split(find);
+      if (parts && parts.length !== 2) throw new Problem(parts.length === 1 ? "That passage isn't in there. Copy it exactly as read_resource shows it." : `That passage is in there ${parts.length - 1} times. Pass more of the text around it.`);
+      const replaced = parts ? parts.join(replace) : text;
+      const body = append === undefined ? replaced : `${replaced.trimEnd()}${replaced.trim() ? "\n\n" : ""}${append}`;
+      if (body === text && title === undefined) throw new Problem("Nothing to change. Pass find and replace, append, or a title.");
+      const change = { title, ...(body !== text && { text: { body, basedOn: found.version } }) };
+      const { resource } = await call(`/api/resources/${found.id}`, ResourceResponse, "PATCH", change);
+      return say(`Changed ${title ?? found.title}\n${appUrl}/#/resources/${resource.id}`);
+    },
+  );
+
+  server.registerTool(
+    "delete_resource",
+    {
+      description: "Deletes a document you made, for everyone and for good. Only when asked.",
+      inputSchema: z.object({ resource: resourceName }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async ({ resource }) => {
+      const found = findResource(s, resource);
+      await call(`/api/resources/${found.id}`, z.object({ ok: z.boolean() }), "DELETE");
+      return say(`Deleted ${found.title}.`);
+    },
+  );
+
   server.registerTool(
     "list_code",
     {
@@ -402,22 +493,24 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
   server.registerTool(
     "search",
     {
-      description: "Finds issues, messages and comments containing all these words.",
+      description: "Finds issues, resources, messages and comments containing all these words.",
       inputSchema: z.object({ query: z.string().trim().min(1) }),
       annotations: READS,
     },
     async ({ query }) => {
       const { messages } = await call(`/api/search?q=${encodeURIComponent(query)}`, SearchResponse);
       const found = messages.map((m) => `${placeOf(s, m.channelId)}${m.parentId ? `, thread ${m.parentId}` : ""} ${messageLine(s, m)}`);
-      return say(`Issues:\n${listed(s, matching(s.issues, query))}\n\nMessages:\n${listOr(found, "None.")}`);
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const resources = s.resources.filter((r) => words.every((w) => `${r.title}\n${forAgent(s, r.body)}`.toLowerCase().includes(w)));
+      return say(`Issues:\n${listed(s, matching(s.issues, query))}\n\nResources:\n${listOr(resources.map((r) => resourceLine(s, r)), "None.")}\n\nMessages:\n${listOr(found, "None.")}`);
     },
   );
 
   server.registerTool(
     "find_mentions",
     {
-      description: "Where an issue or a customer is named: in messages, comments, issues' descriptions and notes on requests. The latest 50, newest first.",
-      inputSchema: z.object({ of: z.string().describe(`Like ${ISSUE_PREFIX}-1, or <company:id>, <person:id> or <request:id>. A company includes its people and their requests`) }),
+      description: "Where an issue, a customer or a resource is named: in messages, comments, issues' descriptions, resources and notes on requests. The latest 50, newest first.",
+      inputSchema: z.object({ of: z.string().describe(`Like ${ISSUE_PREFIX}-1, or <resource:id>, <company:id>, <person:id> or <request:id>. A company includes its people and their requests`) }),
       annotations: READS,
     },
     async ({ of }) => {

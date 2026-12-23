@@ -20,8 +20,10 @@ import { CustomersPage } from "./Customers";
 import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
 import { readable } from "./mentions";
+import { prepareEditor } from "./LazyEditor";
 import { MailPage, MailThreadPage, NewMailDialog } from "./Mail";
-import { CODE_URL, CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
+import { CODE_URL, CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, RESOURCES_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
+import { ResourcePage, ResourcesPage } from "./Resources";
 import { SearchDialog } from "./Search";
 import { SettingsDialog } from "./Settings";
 import { ConfirmSignIn, SignIn } from "./SignIn";
@@ -104,6 +106,11 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(prepareEditor, 1500); // after what's on screen has loaded
+    return () => clearTimeout(timer);
+  }, []);
+
   const makeIssue = useCallback((m: Message) => setDraft(issueFromMessage(m, (text) => readable(client.getState(), text))), [client]);
   const showThread = hasThread && route.page === "channel";
 
@@ -124,6 +131,10 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
         <CustomersPage client={client} companyId={route.companyId} />
       ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
+      ) : route.page === "resources" ? (
+        <ResourcesPage client={client} />
+      ) : route.page === "resource" ? (
+        <ResourcePage key={route.resourceId} client={client} id={route.resourceId} />
       ) : route.page === "code" ? (
         <CodePage client={client} />
       ) : route.page === "issue" ? (
@@ -221,6 +232,9 @@ function Sidebar({
         )}
         <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
           Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
+        </a>
+        <a href={RESOURCES_URL} className={`channel ${route.page === "resources" || route.page === "resource" ? "active" : ""}`}>
+          Resources
         </a>
         {hasRepos && (
           <a href={CODE_URL} className={`channel ${route.page === "code" ? "active" : ""}`}>

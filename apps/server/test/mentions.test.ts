@@ -17,7 +17,18 @@ async function world() {
   };
   const where = async (who: string, of: string) => {
     const { mentions } = (await (await t.call(who, `/api/mentions?of=${encodeURIComponent(of)}`)).json()) as { mentions: NamedIn[] };
-    return mentions.map((m) => (m.kind === "message" ? m.message.body : m.kind === "issue" ? `KAI-${m.issue.number}` : `note: ${m.note.body}`));
+    return mentions.map((m) => {
+      switch (m.kind) {
+        case "message":
+          return m.message.body;
+        case "issue":
+          return `KAI-${m.issue.number}`;
+        case "note":
+          return `note: ${m.note.body}`;
+        case "resource":
+          return `resource: ${m.resource.title}`;
+      }
+    });
   };
   /** A request from Jo, made the way customers do. */
   const ask = async (body: string): Promise<{ id: string; jo: string }> => {

@@ -3,12 +3,16 @@ import { ISSUE_PREFIX, wordsOf, type NamedIn } from "@kaisha/protocol";
 import { useEffect, useState } from "react";
 import { when } from "./format";
 import { readable } from "./mentions";
-import { channelUrl, issueUrl, supportUrl } from "./route";
+import { channelUrl, issueUrl, resourceUrl, supportUrl } from "./route";
 
 function describe(s: State, m: NamedIn): { key: string; where: string; authorId: string; text: string; url: string; at: number } {
   if (m.kind === "issue") {
     const { id, number, title, creatorId, createdAt } = m.issue;
     return { key: id, where: `${ISSUE_PREFIX}-${number}`, authorId: creatorId, text: title, url: issueUrl(number), at: createdAt };
+  }
+  if (m.kind === "resource") {
+    const { id, title, editorId, updatedAt } = m.resource;
+    return { key: id, where: "resources", authorId: editorId, text: title, url: resourceUrl(id), at: updatedAt };
   }
   if (m.kind === "note") {
     const { id, conversationId, authorId, body, createdAt } = m.note;
@@ -28,7 +32,7 @@ function describe(s: State, m: NamedIn): { key: string; where: string; authorId:
   };
 }
 
-/** Where an issue or a customer was named, as of when this was opened. Shows `none`, or nothing, if it wasn't. */
+/** Where an issue, a customer or a resource was named, as of when this was opened. Shows `none`, or nothing, if it wasn't. */
 export function MentionedIn({ client, of, none }: { client: KaishaClient; of: string; none?: string }) {
   const [mentions, setMentions] = useState<readonly NamedIn[] | null>(null);
   useEffect(() => {

@@ -1,9 +1,10 @@
 /** Customers and their support conversations, as stored. */
-import { customerName, replaceCustomers, type Attachment, type Company, type Contact, type Conversation, type CustomerRef, type Draft, type SupportMessage } from "@kaisha/protocol";
+import type { Attachment, Company, Contact, Conversation, Draft, SupportMessage } from "@kaisha/protocol";
 import { transaction, type Db } from "../db";
 import { ATTACHMENT_JSON, attachFiles, getFile, toAttachment } from "../files";
 import { newId } from "../id";
 import { deliver, itemAbout, setItemState } from "../inbox";
+import { withNames } from "../names";
 import { recordEvent, type Broadcaster, type Recorded } from "../sync";
 
 // --- Pure rules ---
@@ -157,29 +158,6 @@ export function notesContaining(db: Db, parts: readonly string[]): SupportMessag
   return (rows as MessageRow[]).map(toMessage);
 }
 
-const nameOf = (db: Db, ref: CustomerRef): string | null =>
-  customerName(ref, {
-    company: (id) => getCompany(db, id),
-    contact: (id) => getContact(db, id),
-    conversation: (id) => getConversation(db, id),
-  });
-
-/** Text for where it can't link to anything. Only for people, since agents may not know who the customers are. */
-export const withCustomerNames = (db: Db, text: string): string => replaceCustomers(text, (ref) => nameOf(db, ref) ?? "a customer");
-
-/** Ids of customers with a word in their name that starts like this, to find text that names them. */
-export function customerIdsNamed(db: Db, start: string): readonly string[] {
-  const { companies, contacts, conversations } = supportSnapshot(db);
-  const refs: readonly CustomerRef[] = [
-    ...companies.map(({ id }) => ({ kind: "company" as const, id })),
-    ...contacts.map(({ id }) => ({ kind: "person" as const, id })),
-    ...conversations.map(({ id }) => ({ kind: "request" as const, id })),
-  ];
-  const wanted = start.toLowerCase();
-  const words = (ref: CustomerRef) => nameOf(db, ref)?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return refs.filter((ref) => words(ref).some((w) => w.startsWith(wanted))).map((ref) => ref.id);
-}
-
 /** Runs `write`, which changes a message's files, and tells the team. The customer's page looks by itself. */
 export function changeSupportMessage(db: Db, live: Broadcaster, id: string, write: () => void): SupportMessage {
   const { message, recorded } = transaction(db, () => {
@@ -268,7 +246,7 @@ export function addSupportMessage(
 
 /** Puts a conversation in people's inboxes. */
 export function tellAbout(db: Db, conversationId: string, tell: Tell, body: string): Recorded[] {
-  const cause = { kind: "support" as const, conversationId, title: tell.title, preview: previewOf(withCustomerNames(db, body)) };
+  const cause = { kind: "support" as const, conversationId, title: tell.title, preview: previewOf(withNames(db, body)) };
   return tell.userIds.map((userId) => deliver(db, { userId, subject: subjectKey(conversationId), about: { cause } }));
 }
 

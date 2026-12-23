@@ -4,7 +4,7 @@
  * the shell should run for a given state). No I/O in this file.
  */
 import {
-  customerName,
+  refName,
   type Attachment,
   type Channel,
   type CodeChange,
@@ -13,7 +13,7 @@ import {
   type Contact,
   type Conversation,
   type ConversationStatus,
-  type CustomerRef,
+  type Ref,
   type InboxItem,
   type InboxState,
   type Issue,
@@ -21,6 +21,7 @@ import {
   type MailMessage,
   type Message,
   type MessagePage,
+  type Resource,
   type ServerEvent,
   type Snapshot,
   type SupportMessage,
@@ -53,6 +54,7 @@ export type Change =
   | Readonly<{ kind: "delete-message"; messageId: string }>
   | Readonly<{ kind: "react"; messageId: string; emoji: string; on: boolean }>
   | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>
+  | Readonly<{ kind: "rename-resource"; resourceId: string; title: string }>
   | Readonly<{ kind: "update-conversation"; conversationId: string; status: ConversationStatus }>
   | Readonly<{ kind: "discard-draft"; conversationId: string }>
   /** `at` is the activity the user had seen; anything newer cancels the change. */
@@ -60,6 +62,16 @@ export type Change =
   | Readonly<{ kind: "set-alert"; channelId: string; on: boolean }>;
 
 export type PendingChange = Readonly<{ id: string; change: Change; state: "queued" | "sending" }>;
+
+/** A resource's text that isn't saved yet. It's typed all the time, so it waits for a pause instead of queueing each change. */
+export type Unsaved = Readonly<{
+  body: string;
+  /** The version this was changed from. */
+  basedOn: number;
+  /** due: to be saved now; stuck: the server refused, so the user decides. */
+  state: "typing" | "due" | "saving" | "stuck";
+  problem: string | null;
+}>;
 
 export type Timeline = Readonly<{
   /** Top-level message ids, oldest first. */
@@ -102,6 +114,8 @@ export type State = Readonly<{
   supportMessages: Readonly<Record<string, SupportMessage>>;
   loadedConversations: readonly string[];
   openConversationId: string | null;
+  resources: Readonly<Record<string, Resource>>;
+  unsaved: Readonly<Record<string, Unsaved>>;
   outbox: readonly (PendingMessage | PendingAnswer)[];
   /** Laid over confirmed data by the selectors, oldest first. */
   changes: readonly PendingChange[];
@@ -143,6 +157,8 @@ export const initialState: State = {
   supportMessages: {},
   loadedConversations: [],
   openConversationId: null,
+  resources: {},
+  unsaved: {},
   outbox: [],
   changes: [],
   unread: {},
@@ -173,6 +189,16 @@ export type Proposal =
   | { type: "contact"; contact: Contact }
   | { type: "support.message"; message: SupportMessage }
   | { type: "code"; change: CodeChange }
+  | { type: "resource"; resource: Resource }
+  | { type: "resource.removed"; resourceId: string }
+  | { type: "resource.typed"; resourceId: string; body: string }
+  /** Time to save, or for something stuck: try again, over whatever it says now. */
+  | { type: "resource.due"; resourceId: string }
+  | { type: "resource.saving"; resourceId: string }
+  | { type: "resource.saved"; resource: Resource; sent: string }
+  | { type: "resource.retry"; resourceId: string }
+  | { type: "resource.stuck"; resourceId: string; problem: string }
+  | { type: "resource.discarded"; resourceId: string }
   | { type: "support"; conversationId: string; messages: readonly SupportMessage[] }
   | { type: "support.opened"; conversationId: string | null }
   | { type: "channel.opened"; channelId: string | null }
@@ -195,7 +221,7 @@ export type Proposal =
   | { type: "change.settled"; id: string; result: Confirmed | null };
 
 /** The new version of whatever a change was made to. */
-export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem } | { conversation: Conversation } | { alerts: readonly string[] };
+export type Confirmed = { message: Message } | { issue: Issue } | { resource: Resource } | { item: InboxItem } | { conversation: Conversation } | { alerts: readonly string[] };
 
 export function present(state: State, p: Proposal): State {
   switch (p.type) {
@@ -222,6 +248,7 @@ export function present(state: State, p: Proposal): State {
         companies: byId(p.snapshot.companies),
         contacts: byId(p.snapshot.contacts),
         conversations: byId(p.snapshot.conversations),
+        resources: byId(p.snapshot.resources),
         // Events may have been missed, so whatever is loaded could be out of date.
         staleMail: Object.keys(state.mail),
         mailRevision: state.mailRevision + 1,
@@ -309,6 +336,48 @@ export function present(state: State, p: Proposal): State {
     case "code":
       return applyEvent(state, { type: "code.saved", change: p.change });
 
+    case "resource":
+      return acceptResource(state, p.resource);
+
+    case "resource.removed":
+      return applyEvent(state, { type: "resource.removed", resourceId: p.resourceId });
+
+    case "resource.typed": {
+      const saved = state.resources[p.resourceId];
+      const before = state.unsaved[p.resourceId];
+      if (!saved || (before?.body ?? saved.body) === p.body) return state;
+      const start: Unsaved = { body: p.body, basedOn: saved.version, state: "typing", problem: null };
+      return withUnsaved(state, p.resourceId, before ? { ...before, body: p.body, state: before.state === "due" ? "typing" : before.state } : start);
+    }
+
+    case "resource.due": {
+      const before = state.unsaved[p.resourceId];
+      const saved = state.resources[p.resourceId];
+      if (!before || !saved || before.state === "saving") return state;
+      const basedOn = before.state === "stuck" ? saved.version : before.basedOn;
+      return withUnsaved(state, p.resourceId, { ...before, basedOn, state: "due", problem: null });
+    }
+
+    case "resource.saving":
+      return patchUnsaved(state, p.resourceId, { state: "saving" });
+
+    case "resource.saved": {
+      const next = acceptResource(state, p.resource);
+      const more = next.unsaved[p.resource.id];
+      return more && more.body !== p.sent
+        ? withUnsaved(next, p.resource.id, { ...more, basedOn: p.resource.version, state: "typing" })
+        : withUnsaved(next, p.resource.id, null);
+    }
+
+    case "resource.retry":
+      return patchUnsaved(state, p.resourceId, { state: "typing" });
+
+    case "resource.stuck":
+      return patchUnsaved(state, p.resourceId, { state: "stuck", problem: p.problem });
+
+    case "resource.discarded":
+      return withUnsaved(state, p.resourceId, null);
+
     case "support.opened":
       return p.conversationId === state.openConversationId ? state : { ...state, openConversationId: p.conversationId };
 
@@ -362,6 +431,7 @@ export function present(state: State, p: Proposal): State {
       const settled = { ...state, changes: state.changes.filter((c) => c.id !== p.id) };
       if (!p.result) return settled;
       if ("alerts" in p.result) return { ...settled, alerts: p.result.alerts };
+      if ("resource" in p.result) return acceptResource(settled, p.result.resource);
       if ("message" in p.result) return acceptMessage(settled, p.result.message);
       if ("conversation" in p.result) return acceptConversation(settled, p.result.conversation);
       return "issue" in p.result ? acceptIssue(settled, p.result.issue) : acceptItem(settled, p.result.item);
@@ -411,6 +481,12 @@ function applyEvent(state: State, event: ServerEvent): State {
       return acceptConversation(state, event.conversation);
     case "support.message":
       return acceptSupport(state, [event.message]);
+    case "resource.saved":
+      return acceptResource(state, event.resource);
+    case "resource.removed": {
+      const { [event.resourceId]: _, ...resources } = state.resources;
+      return withUnsaved({ ...state, resources }, event.resourceId, null);
+    }
     case "repo.saved": {
       const { repo } = event;
       return { ...state, repos: { ...state.repos, [repo.name]: newest(state.repos[repo.name], repo) } };
@@ -451,6 +527,21 @@ const acceptIssue = (state: State, issue: Issue): State => ({
   ...state,
   issues: { ...state.issues, [issue.id]: newest(state.issues[issue.id], issue) },
 });
+
+const acceptResource = (state: State, r: Resource): State => ({
+  ...state,
+  resources: { ...state.resources, [r.id]: newest(state.resources[r.id], r) },
+});
+
+function withUnsaved(state: State, id: string, unsaved: Unsaved | null): State {
+  const { [id]: _, ...others } = state.unsaved;
+  return { ...state, unsaved: unsaved ? { ...others, [id]: unsaved } : others };
+}
+
+function patchUnsaved(state: State, id: string, patch: Partial<Unsaved>): State {
+  const before = state.unsaved[id];
+  return before ? withUnsaved(state, id, { ...before, ...patch }) : state;
+}
 
 const acceptItem = (state: State, item: InboxItem): State => ({
   ...state,
@@ -531,6 +622,7 @@ function applyToMessage(m: Message, change: Change, myId: string): Message {
     case "discard-draft":
     case "update-inbox":
     case "set-alert":
+    case "rename-resource":
       return m;
   }
 }
@@ -724,9 +816,9 @@ export const selectSupportMessages = (s: State, id: string): readonly (SupportMe
   ...s.outbox.filter((p) => "conversationId" in p).filter((p) => p.conversationId === id),
 ];
 
-/** What a customer named in text is called. */
-export const selectCustomerName = (s: State, ref: CustomerRef): string | null =>
-  customerName(ref, { company: (id) => s.companies[id], contact: (id) => s.contacts[id], conversation: (id) => s.conversations[id] });
+/** What a customer or resource named in text is called. */
+export const selectRefName = (s: State, ref: Ref): string | null =>
+  refName(ref, { company: (id) => s.companies[id], contact: (id) => s.contacts[id], conversation: (id) => s.conversations[id], resource: (id) => s.resources[id] });
 
 /** "Jo, Acme" */
 export function contactTitle(s: State, contactId: string): string {
@@ -734,6 +826,20 @@ export function contactTitle(s: State, contactId: string): string {
   if (!contact) return "Unknown";
   return [contact.name, s.companies[contact.companyId]?.name].filter(Boolean).join(", ");
 }
+
+/** A resource with what the user has changed. */
+function viewResource(s: State, resource: Resource): Resource {
+  const body = s.unsaved[resource.id]?.body ?? resource.body;
+  return s.changes.reduce((r, { change: c }) => (c.kind === "rename-resource" && c.resourceId === r.id ? { ...r, title: c.title } : r), { ...resource, body });
+}
+
+/** The last changed first. */
+export const selectResources = (s: State): readonly Resource[] =>
+  Object.values(s.resources)
+    .map((r) => viewResource(s, r))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
+export const selectResource = (s: State, id: string): Resource | null => (s.resources[id] ? viewResource(s, s.resources[id]) : null);
 
 // --- Next actions ---
 
@@ -745,6 +851,7 @@ export type Effect =
   | { kind: "load-mail"; threadId: string }
   | { kind: "read-mail"; threadId: string }
   | { kind: "load-support"; conversationId: string }
+  | { kind: "save-resource"; resourceId: string }
   | { kind: "send"; clientId: string }
   | { kind: "change"; id: string };
 
@@ -762,6 +869,8 @@ export function effectKey(e: Effect): string {
       return `${e.kind}:${e.threadId}`;
     case "load-support":
       return `${e.kind}:${e.conversationId}`;
+    case "save-resource":
+      return `${e.kind}:${e.resourceId}`;
     case "send":
       return `${e.kind}:${e.clientId}`;
     case "change":
@@ -795,6 +904,7 @@ export function nextActions(s: State): readonly Effect[] {
   if (conversationId && s.conversations[conversationId] && !s.loadedConversations.includes(conversationId)) {
     effects.push({ kind: "load-support", conversationId });
   }
+  for (const [resourceId, { state }] of Object.entries(s.unsaved)) if (state === "due") effects.push({ kind: "save-resource", resourceId });
   // One at a time, oldest first, so things reach the server in the order the user did them.
   const nextSend = s.outbox.find((p) => p.state === "queued");
   if (nextSend && !s.outbox.some((p) => p.state === "sending")) {

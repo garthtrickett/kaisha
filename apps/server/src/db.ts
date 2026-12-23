@@ -384,6 +384,22 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (user_id, channel_id)
   );
   `,
+  `
+  CREATE TABLE resources (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    -- The version that last changed the body, so a new title doesn't get in the way of whoever is writing.
+    body_version INTEGER NOT NULL,
+    creator_id TEXT NOT NULL REFERENCES users(id),
+    editor_id TEXT NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  -- They're saved while being typed, so only the latest event of each is kept.
+  CREATE INDEX events_resource ON events (json_extract(event, '$.resource.id')) WHERE json_extract(event, '$.type') = 'resource.saved';
+  `,
 ];
 
 export function openDb(path: string): Db {

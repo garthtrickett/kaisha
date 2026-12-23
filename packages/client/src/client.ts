@@ -26,6 +26,7 @@ import {
   MessageResponse,
   NewKeyResponse,
   PushKeyResponse,
+  ResourceResponse,
   SearchResponse,
   Snapshot,
   SupportMessageResponse,
@@ -50,6 +51,7 @@ import {
   type OutgoingMail,
   type Message,
   type PushSubscriptionRequest,
+  type Resource,
 } from "@kaisha/protocol";
 import { z } from "zod";
 import {
@@ -87,11 +89,15 @@ export interface ClientOptions {
 }
 
 const PAGE_SIZE = 50;
+/** How long a pause in typing takes before what was written is saved. */
+const PAUSE_MS = 800;
+const RETRY_MS = 3000;
 const enc = encodeURIComponent;
 
 export class KaishaClient {
   private state: State = initialState;
   private readonly listeners = new Set<() => void>();
+  private readonly saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlight = new Set<string>();
   /** Background work that failed for a non-network reason; retried after the next reconnect. */
   private readonly failed = new Set<string>();
@@ -177,6 +183,8 @@ export class KaishaClient {
         return this.present({ type: "mail.read", threadId: effect.threadId });
       case "load-support":
         return this.loadSupport(effect.conversationId);
+      case "save-resource":
+        return this.saveResource(effect.resourceId);
       case "send":
         return this.send(effect.clientId);
       case "change":
@@ -406,6 +414,38 @@ export class KaishaClient {
     this.change({ kind: "set-alert", channelId, on });
   }
 
+  async createResource(title: string): Promise<Resource> {
+    const { resource } = await this.api("/api/resources", ResourceResponse, { method: "POST", body: { title } });
+    this.present({ type: "resource", resource });
+    return resource;
+  }
+
+  renameResource(resourceId: string, title: string): void {
+    this.change({ kind: "rename-resource", resourceId, title });
+  }
+
+  /** Takes in what's being typed, and saves it once there's a pause. */
+  writeResource(resourceId: string, body: string): void {
+    this.present({ type: "resource.typed", resourceId, body });
+    if (this.state.unsaved[resourceId]?.state === "typing") this.saveSoon(resourceId, PAUSE_MS);
+  }
+
+  /** Doesn't wait for the pause. For something stuck this is trying again, over whatever is there now. */
+  saveNow(resourceId: string): void {
+    clearTimeout(this.saveTimers.get(resourceId));
+    this.present({ type: "resource.due", resourceId });
+  }
+
+  /** Goes back to what's saved. */
+  discardUnsaved(resourceId: string): void {
+    this.present({ type: "resource.discarded", resourceId });
+  }
+
+  async removeResource(resourceId: string): Promise<void> {
+    await this.api(`/api/resources/${enc(resourceId)}`, z.unknown(), { method: "DELETE" });
+    this.present({ type: "resource.removed", resourceId });
+  }
+
   private change(change: Change): void {
     this.present({ type: "change.queued", id: this.newClientId(), change });
   }
@@ -575,6 +615,31 @@ export class KaishaClient {
     this.present({ type: "support.message", message });
   }
 
+  private saveSoon(resourceId: string, ms: number): void {
+    clearTimeout(this.saveTimers.get(resourceId));
+    const save = () => this.state.unsaved[resourceId]?.state === "typing" && this.present({ type: "resource.due", resourceId });
+    this.saveTimers.set(resourceId, setTimeout(save, ms));
+  }
+
+  private async saveResource(resourceId: string): Promise<void> {
+    const { body, basedOn } = this.state.unsaved[resourceId]!;
+    this.present({ type: "resource.saving", resourceId });
+    try {
+      const path = `/api/resources/${enc(resourceId)}`;
+      const { resource } = await this.api(path, ResourceResponse, { method: "PATCH", body: { text: { body, basedOn } } });
+      this.present({ type: "resource.saved", resource, sent: body });
+      if (this.state.unsaved[resourceId]) this.saveSoon(resourceId, PAUSE_MS);
+    } catch (err) {
+      if (!isNetworkError(err) && (err as ApiError).status < 500) {
+        return this.present({ type: "resource.stuck", resourceId, problem: (err as Error).message });
+      }
+      // Saving the same text twice changes nothing, so trying again is safe.
+      this.present({ type: "resource.retry", resourceId });
+      this.saveSoon(resourceId, RETRY_MS);
+      if (isNetworkError(err)) throw err;
+    }
+  }
+
   private async sendChange(id: string): Promise<void> {
     const pending = this.state.changes.find((c) => c.id === id);
     if (pending?.state !== "queued") return;
@@ -607,6 +672,8 @@ export class KaishaClient {
         });
       case "update-issue":
         return this.api(`/api/issues/${enc(change.issueId)}`, IssueResponse, { method: "PATCH", body: change.patch });
+      case "rename-resource":
+        return this.api(`/api/resources/${enc(change.resourceId)}`, ResourceResponse, { method: "PATCH", body: { title: change.title } });
       case "update-conversation":
         return this.api(`/api/customers/conversations/${enc(change.conversationId)}`, ConversationResponse, {
           method: "PATCH",
