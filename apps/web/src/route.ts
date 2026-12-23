@@ -7,7 +7,7 @@ export type Route =
   | { page: "mail-thread"; threadId: string }
   | { page: "support" }
   | { page: "conversation"; conversationId: string }
-  | { page: "customers" }
+  | { page: "customers"; companyId: string | null }
   | { page: "issues" }
   | { page: "code" }
   | { page: "issue"; number: number; messageId: string | null }
@@ -21,7 +21,7 @@ export function parseRoute(hash: string): Route {
   if (page === "inbox") return { page: "inbox" };
   if (page === "mail") return a ? { page: "mail-thread", threadId: a } : { page: "mail" };
   if (page === "support") return a ? { page: "conversation", conversationId: a } : { page: "support" };
-  if (page === "customers") return { page: "customers" };
+  if (page === "customers") return { page: "customers", companyId: a || null };
   if (page === "issues") return { page: "issues" };
   if (page === "code") return { page: "code" };
   return { page: "home" };
@@ -37,5 +37,6 @@ export const mailUrl = (threadId: string): string => `${MAIL_URL}/${threadId}`;
 export const SUPPORT_URL = "#/support";
 export const supportUrl = (conversationId: string): string => `${SUPPORT_URL}/${conversationId}`;
 export const CUSTOMERS_URL = "#/customers";
+export const companyUrl = (companyId: string): string => `${CUSTOMERS_URL}/${companyId}`;
 export const ISSUES_URL = "#/issues";
 export const CODE_URL = "#/code";

@@ -1,5 +1,5 @@
 /** Pure: what the model is told, and what it may answer. */
-import { ISSUE_PREFIX, IssuePriority, IssueStatus, MAX_MESSAGE_LENGTH, describeFile, showAs, type Attachment, type Issue, type Message, type Snapshot, type SupportMessage } from "@kaisha/protocol";
+import { ISSUE_PREFIX, IssuePriority, IssueStatus, MAX_MESSAGE_LENGTH, describeFile, forAgent, issuesNamedIn, showAs, type Attachment, type Issue, type Message, type Snapshot, type SupportMessage } from "@kaisha/protocol";
 import { z } from "zod";
 
 const text = z.string().max(MAX_MESSAGE_LENGTH).nullable();
@@ -85,6 +85,8 @@ You have no tools beyond the fields you return, which are carried out right afte
 
 Write like a helpful colleague: short, plain and specific. No headings, no sign-off.
 
+Customers in the team's text look like <company:id|name>, <person:id|name> and <request:id|name>. People see only the name. To name one, copy it exactly, but never in a reply to a customer: use plain words there. Without a name, it's a customer you may not know about.
+
 Return null, or an empty list, for anything that isn't needed.
 
 What the team has told you about its product and customers:
@@ -95,7 +97,7 @@ ${knowledge.trim() || "Nothing yet."}
 
 /** Issues a conversation names, other than the one it's on. */
 export function issuesNamed(s: Snapshot, messages: readonly Message[], except: Issue | null): readonly Issue[] {
-  const numbers = new Set(messages.flatMap((m) => [...m.body.matchAll(new RegExp(`\\b${ISSUE_PREFIX}-(\\d+)\\b`, "g"))].map((x) => Number(x[1]))));
+  const numbers = new Set(messages.flatMap((m) => issuesNamedIn(m.body)));
   return s.issues.filter((i) => numbers.has(i.number) && i.id !== except?.id).slice(-5);
 }
 
@@ -111,11 +113,11 @@ export function teamTask(
   const linesOf = (messages: readonly Message[]) =>
     messages
       .filter((m) => !m.deletedAt)
-      .map((m) => `[${time(m.createdAt)}] ${nameOf(m.authorId)}: ${m.body}${m.attachments.map((a) => ` ${describeFile(a)}`).join("")}`);
+      .map((m) => `[${time(m.createdAt)}] ${nameOf(m.authorId)}: ${forAgent(s, m.body)}${m.attachments.map((a) => ` ${describeFile(a)}`).join("")}`);
   const lines = linesOf(about.messages);
   const forYou = about.assigned ? undefined : lines[lines.length - 1];
   const describe = (i: Issue, comments: readonly Message[]) =>
-    `<issue>\n${ISSUE_PREFIX}-${i.number} ${i.title}\nStatus ${i.status}, priority ${i.priority}, assigned to ${nameOf(i.assigneeId)}, labels: ${i.labels.join(", ") || "none"}\n${i.description}${comments.length ? `\nComments:\n${linesOf(comments).join("\n")}` : ""}\n</issue>\n`;
+    `<issue>\n${ISSUE_PREFIX}-${i.number} ${i.title}\nStatus ${i.status}, priority ${i.priority}, assigned to ${nameOf(i.assigneeId)}, labels: ${i.labels.join(", ") || "none"}\n${forAgent(s, i.description)}${comments.length ? `\nComments:\n${linesOf(comments).join("\n")}` : ""}\n</issue>\n`;
   const issue = [...(about.issue ? [describe(about.issue, [])] : []), ...about.named.map((n) => describe(n.issue, n.comments))].join("");
   return {
     answer: TeamDecision,
@@ -150,7 +152,7 @@ export function supportTask(
     pictures: about.pictures,
     prompt: `${overview(s)}
 <request from="${about.customer}">
-${about.messages.map((m) => `[${time(m.createdAt)}] ${who(m)}: ${[m.body, ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`).join("\n")}
+${about.messages.map((m) => `[${time(m.createdAt)}] ${who(m)}: ${[forAgent(s, m.body), ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`).join("\n")}
 </request>
 ${about.draft === null ? "" : `<current_draft>\n${about.draft}\n</current_draft>\n`}
 Write the reply this customer should get next in "draft". A person reads it first, then sends it as their own, so write as the team ("we") and don't mention that you're an AI or that this is a draft.

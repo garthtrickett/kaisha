@@ -1,7 +1,8 @@
 import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, selectTeam, type KaishaClient } from "@kaisha/client";
 import { ISSUE_PREFIX, wordsOf, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
-import { CUSTOMERS_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
+import { readable } from "./mentions";
+import { companyUrl, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 type Result = { key: string; label: string; detail: string; go: () => void };
@@ -73,7 +74,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       key: c.id,
       label: contactTitle(client.getState(), c.id),
       detail: "Customer",
-      go: goto(CUSTOMERS_URL),
+      go: goto(companyUrl(c.companyId)),
     })),
     ...(q ? conversations.filter((c) => has(`${c.subject} ${contactTitle(client.getState(), c.contactId)}`)).slice(0, 5) : []).map((c) => ({
       key: c.id,
@@ -83,7 +84,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
     })),
     ...found.messages.map((m) => {
       const { where, url } = placeOf(m);
-      return { key: m.id, label: wordsOf(m), detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
+      return { key: m.id, label: readable(client.getState(), wordsOf(m)), detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
     }),
     ...found.mail.map((t) => ({ key: `mail:${t.id}`, label: t.subject || t.preview, detail: `${t.from}, email`, go: goto(mailUrl(t.id)) })),
   ];

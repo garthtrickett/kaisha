@@ -160,4 +160,26 @@ describe("MCP", () => {
     expect(await use("read_messages", { conversation: "@bob" })).toBe("Nothing yet.");
     expect(await use("search", { query: "secret" })).toContain("Messages:\nNone.");
   });
+
+  it("names customers to agents that may know them", async () => {
+    const add = async (t: Awaited<ReturnType<typeof world>>) => {
+      const { company, contact } = await (await t.call(t.alice, "/api/customers", { company: "Acme", name: "Jo", email: "jo@x.test" })).json();
+      return { acme: `<company:${company.id}`, jo: `<person:${contact.id}` };
+    };
+    const t = await world({ support: "draft", email: false });
+    const { acme, jo } = await add(t);
+    expect(await t.use("list_customers")).toBe(`${acme}|Acme>\n- ${jo}|Jo (Acme)> jo@x.test`);
+    await t.use("create_issue", { title: "Call them", description: `Ask ${jo}|Jo (Acme)>` });
+    expect((await t.snapshot()).issues[0]!.description).toBe(`Ask ${jo}>`);
+    expect(await t.use("get_issue", { issue: "KAI-1" })).toContain(`Ask ${jo}|Jo (Acme)>`);
+    await t.use("post_message", { conversation: "#general", message: `${acme}> called about KAI-1` });
+    expect(await t.use("find_mentions", { of: `${acme}|Acme>` })).toMatch(/^#general .*\|Acme> called about KAI-1 .*\nDescription of KAI-1 .*Call them$/);
+    expect(await t.use("find_mentions", { of: "KAI-1" })).toMatch(/^#general .*called about KAI-1/);
+
+    const blind = await world();
+    const hidden = await add(blind);
+    await blind.send(blind.alice, blind.channel, `${hidden.acme}> called`);
+    expect(await blind.use("read_messages", { conversation: "#general" })).toContain(`${hidden.acme}> called`);
+    expect(await blind.use("find_mentions", { of: `${hidden.acme}>` })).toMatch(/^ERROR: You don't have access to customers/);
+  });
 });

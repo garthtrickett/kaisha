@@ -1,3 +1,3 @@
 export { portalRoutes } from "./portal";
-export { changeSupportMessage, supportSnapshot } from "./store";
+export { changeSupportMessage, customerIdsNamed, getCompany, getContact, getConversation, notesContaining, supportSnapshot, withCustomerNames } from "./store";
 export { supportRoutes, type SupportDeps } from "./team";

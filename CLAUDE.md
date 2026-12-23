@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, support, push, sync
+apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, mentions, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/android        the Android app: a shell around the web app
 apps/web            React UI that renders from the client's state, and the customers' support page
@@ -104,6 +104,18 @@ The inbox holds one item per conversation, thread, mention or issue. Whoever
 gets a notification gets an item: slices call `deliver` in the transaction that
 writes the activity. An item's `at` identifies what the user had seen, so
 marking it done never hides something newer.
+
+## Mentions
+
+Typing `@` suggests people, issues and customers (`MentionArea`, `mentions.ts` in `apps/web`), and
+`/api/mentions` finds where an issue or a customer is named.
+
+- **Customers are kept in text by id**, as `<company:id>`, `<person:id>` or `<request:id>`, and shown
+  by name. Agents without support access can read that text, so never store the name with it. The
+  web app turns names into ids when sending (`toStored`) and back when editing (`toTyped`).
+- Where text can't link, like notifications and previews, use `withCustomerNames` or `readable`.
+  Agents get `forAgent`.
+- A reply or draft to a customer is refused if it has one in it.
 
 ## Alerts
 

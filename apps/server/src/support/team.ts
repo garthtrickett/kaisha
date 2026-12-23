@@ -6,6 +6,7 @@ import {
   UpdateCompanyRequest,
   UpdateContactRequest,
   UpdateConversationRequest,
+  namesCustomer,
   type Company,
   type Contact,
   type Conversation,
@@ -42,6 +43,7 @@ import {
   supportMessages,
   tellAbout,
   textOf,
+  withCustomerNames,
 } from "./store";
 
 export interface SupportDeps {
@@ -79,6 +81,11 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
    */
   function mustAnswer(c: Context<AuthedEnv>, instead: string): void {
     if (c.get("support") !== "answer") throw new HttpError(403, `You can only draft for customers. ${instead}`);
+  }
+
+  /** They'd see an id, and it's for the team to know who else is a customer. */
+  function mustReadWell(reply: string): void {
+    if (namesCustomer(reply)) throw new HttpError(400, "The customer would see <company:…>, <person:…> or <request:…> as it is. Write what they should read instead.");
   }
 
   return new Hono<AuthedEnv>()
@@ -156,6 +163,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
       const contact = getContact(db, conversation.contactId)!;
       const isNote = req.kind === "note";
       if (!isNote) mustAnswer(c, "PUT your reply to this conversation's /draft and a person will send it.");
+      if (!isNote) mustReadWell(req.body);
       if (unattachable(db, req.attachmentIds, me.id).length) throw new HttpError(400, "A file is missing. Try adding it again.");
       const { draft } = conversation;
       // Two people pressing Send on the same draft must not answer the customer twice.
@@ -173,7 +181,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
       announce(recorded);
       if (isNote) {
         const tag = conversation.id;
-        notify(others, { title, body: previewOf(textOf(message)), url: `/#/support/${conversation.id}`, tag });
+        notify(others, { title, body: previewOf(withCustomerNames(db, textOf(message))), url: `/#/support/${conversation.id}`, tag });
       } else if (contact.canSignIn) {
         sendMail({
           to: contact.email,
@@ -201,6 +209,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
 
     .put("/conversations/:id/draft", async (c) => {
       const { body } = await parseBody(c, DraftRequest);
+      mustReadWell(body);
       const me = c.get("user");
       const before = need(getConversation(db, c.req.param("id")), "Conversation");
       if (before.status === "closed") throw new HttpError(400, "This request is closed. Reopen it first.");

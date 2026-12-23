@@ -192,7 +192,7 @@ describe("notification rules", () => {
   });
 
   it("turns any input into a safe search query", () => {
-    expect(ftsQuery('foo "OR bar*')).toBe('"foo" "OR" "bar"*');
+    expect(ftsQuery('foo "OR bar*')).toBe('("foo") AND ("OR") AND ("bar"*)');
     expect(ftsQuery(" -()* ")).toBeNull();
   });
 });

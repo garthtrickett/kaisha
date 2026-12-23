@@ -8,6 +8,26 @@
  */
 import { z } from "zod";
 
+// --- Customers named in the team's text ---
+
+/**
+ * A company, someone there, or a request, as it's kept in text: `<company:id>`. It's shown by the
+ * name it has now, and text can be seen by agents that may not know who the customers are. They
+ * get, and may write, `<company:id|name>`, of which the name is dropped.
+ */
+export type CustomerRef = Readonly<{ kind: "company" | "person" | "request"; id: string }>;
+export const CUSTOMER_REF = /<(?<customer>company|person|request):(?<customerId>[a-z0-9]+)(?:\|[^<>\n]*)?>/;
+const CUSTOMER_REFS = new RegExp(CUSTOMER_REF, "g");
+
+export const refTo = ({ kind, id }: CustomerRef): string => `<${kind}:${id}>`;
+
+export const replaceCustomers = (text: string, write: (ref: CustomerRef) => string): string =>
+  text.replace(CUSTOMER_REFS, (_, kind: CustomerRef["kind"], id: string) => write({ kind, id }));
+
+export const namesCustomer = (text: string): boolean => CUSTOMER_REF.test(text);
+
+const withoutNames = (text: string): string => replaceCustomers(text, refTo);
+
 export const User = z.object({
   id: z.string(),
   name: z.string(),
@@ -386,14 +406,14 @@ export const MAX_MESSAGE_LENGTH = 10_000;
 
 export const SendMessageRequest = z
   .object({
-    body: z.string().trim().max(MAX_MESSAGE_LENGTH),
+    body: z.string().trim().overwrite(withoutNames).max(MAX_MESSAGE_LENGTH),
     parentId: z.string().nullable().optional(),
     clientId: z.string().min(1).max(64),
     attachmentIds: z.array(z.string()).max(10).default([]),
   })
   .refine((m) => m.body !== "" || m.attachmentIds.length > 0, "Write a message or attach a file");
 
-export const EditMessageRequest = z.object({ body: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH) });
+export const EditMessageRequest = z.object({ body: z.string().trim().overwrite(withoutNames).min(1).max(MAX_MESSAGE_LENGTH) });
 
 export const Emoji = z
   .string()
@@ -407,7 +427,7 @@ export const MAX_FILE_LABEL = "200 MB";
 
 const issueFields = {
   title: z.string().trim().min(1, "Give the issue a title").max(300),
-  description: z.string().trim().max(50_000),
+  description: z.string().trim().overwrite(withoutNames).max(50_000),
   status: IssueStatus,
   priority: IssuePriority,
   assigneeId: z.string().nullable(),
@@ -464,7 +484,7 @@ const supportText = {
 };
 const withFiles = {
   clientId: supportText.clientId,
-  body: z.string().trim().max(MAX_MESSAGE_LENGTH),
+  body: z.string().trim().overwrite(withoutNames).max(MAX_MESSAGE_LENGTH),
   attachmentIds: z.array(z.string()).max(10).default([]),
 };
 const saysSomething = (m: { body: string; attachmentIds: readonly string[] }) => m.body !== "" || m.attachmentIds.length > 0;
@@ -503,6 +523,14 @@ export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
 export const SearchResponse = z.object({ messages: z.array(Message), mail: z.array(MailThread).default([]) });
 export type SearchResponse = z.infer<typeof SearchResponse>;
+/** Somewhere an issue or a customer is named: in a message, an issue's description or a note on a request. */
+export const NamedIn = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("message"), message: Message }),
+  z.object({ kind: z.literal("issue"), issue: Issue }),
+  z.object({ kind: z.literal("note"), note: SupportMessage }),
+]);
+export type NamedIn = z.infer<typeof NamedIn>;
+export const MentionsResponse = z.object({ mentions: z.array(NamedIn) });
 export const MailThreadsResponse = z.object({ threads: z.array(MailThread), hasMore: z.boolean() });
 export type MailThreadsResponse = z.infer<typeof MailThreadsResponse>;
 export const MailThreadResponse = z.object({ messages: z.array(MailMessage) });
@@ -643,4 +671,36 @@ export const MENTION = /(?<![\p{L}\p{N}._-])@([\p{L}\p{N}](?:[\p{L}\p{N}._-]*[\p
 export function mentionedUserIds(body: string, users: readonly User[]): string[] {
   const names = new Set([...body.matchAll(MENTION)].map((m) => m[1]!.toLowerCase()));
   return users.filter((u) => names.has(u.name.toLowerCase())).map((u) => u.id);
+}
+
+/** Numbers of the issues a text names. */
+export const issuesNamedIn = (text: string): readonly number[] =>
+  [...text.matchAll(new RegExp(`\\b${ISSUE_PREFIX}-(\\d+)\\b`, "g"))].map((m) => Number(m[1]));
+
+type Found<T> = T | null | undefined;
+export type FindCustomer = Readonly<{
+  company: (id: string) => Found<Company>;
+  contact: (id: string) => Found<Contact>;
+  conversation: (id: string) => Found<Conversation>;
+}>;
+
+/** "Acme", "Jo (Acme)" or what a request is about. Null if there's no such customer, or not for whoever asks. */
+export function customerName({ kind, id }: CustomerRef, find: FindCustomer): string | null {
+  if (kind === "company") return find.company(id)?.name ?? null;
+  if (kind === "request") return find.conversation(id)?.subject ?? null;
+  const contact = find.contact(id);
+  return contact ? `${contact.name} (${find.company(contact.companyId)?.name})` : null;
+}
+
+/** The text as an agent gets it: with the names of customers it may know about. */
+export function forAgent(s: Pick<Snapshot, "companies" | "contacts" | "conversations">, text: string): string {
+  const find: FindCustomer = {
+    company: (id) => s.companies.find((c) => c.id === id),
+    contact: (id) => s.contacts.find((c) => c.id === id),
+    conversation: (id) => s.conversations.find((c) => c.id === id),
+  };
+  return replaceCustomers(text, (ref) => {
+    const name = customerName(ref, find)?.replace(/[<>|\s]+/g, " ");
+    return name ? `<${ref.kind}:${ref.id}|${name}>` : refTo(ref);
+  });
 }

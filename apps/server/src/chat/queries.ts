@@ -193,6 +193,18 @@ export function searchMessages(db: Db, userId: string, query: string): Message[]
   return rows.map(toMessage);
 }
 
+/** Every message this user may see with one of these in it, newest first. */
+export function messagesContaining(db: Db, userId: string, parts: readonly string[]): Message[] {
+  const rows = db
+    .prepare(
+      `${MESSAGE_SELECT} JOIN channels c ON c.id = m.channel_id
+       WHERE m.deleted_at IS NULL AND ${VISIBLE} AND EXISTS (SELECT 1 FROM json_each(?) p WHERE instr(m.body, p.value))
+       ORDER BY m.id DESC`,
+    )
+    .all(userId, JSON.stringify(parts)) as MessageRow[];
+  return rows.map(toMessage);
+}
+
 /**
  * Applies `write` to a message, bumps its version and announces the result to
  * everyone who can see it.

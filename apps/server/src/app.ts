@@ -14,6 +14,7 @@ import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
 import { mcpRoutes } from "./mcp";
+import { mentionRoutes } from "./mentions";
 import { pushRoutes } from "./push";
 import { changeSupportMessage, portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
 import { apiReference } from "./reference";
@@ -121,6 +122,7 @@ export function createApp(deps: AppDeps) {
   app.route("/api/github", github.team);
   app.route("/api/push", pushRoutes(deps));
   app.route("/api/alerts", alerts.routes);
+  app.route("/api/mentions", mentionRoutes(deps));
   app.route("/api", chatRoutes({ ...deps, onMessage: alerts.arrived }));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/mcp", mcpRoutes({ db, appUrl: deps.appUrl, request: (path, init) => app.request(path, init) }));

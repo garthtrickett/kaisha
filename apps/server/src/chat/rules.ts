@@ -27,11 +27,17 @@ export function toPage(newestFirst: readonly Message[], limit: number): MessageP
 
 export const clampLimit = (raw: string | undefined): number => Math.min(Math.max(Number(raw) || 50, 1), 100);
 
-/** Full-text query matching every word, the last one as a prefix. Null when there is nothing to search. */
-export function ftsQuery(input: string): string | null {
+/**
+ * Full-text query matching every word, the last one as a prefix. Null when there is nothing to search.
+ * `alsoFor` gives what else counts as a word: customers are in text by their id.
+ */
+export function ftsQuery(input: string, alsoFor: (word: string) => readonly string[] = () => []): string | null {
   const words = input.match(/[\p{L}\p{N}]+/gu) ?? [];
   if (!words.length) return null;
-  return words.map((w, i) => (i === words.length - 1 ? `"${w}"*` : `"${w}"`)).join(" ");
+  return words
+    .map((w, i) => [i === words.length - 1 ? `"${w}"*` : `"${w}"`, ...alsoFor(w).map((other) => `"${other}"`)])
+    .map((either) => `(${either.join(" OR ")})`)
+    .join(" AND ");
 }
 
 /** Who gets a notification and an inbox item: watchers, people mentioned, and people in the thread. Never the author. */
@@ -68,14 +74,14 @@ export function inboxEntry(message: Message, place: Place, userId: string): Inbo
 
 export const issueNumberOf = (place: Place): string => place.name.replace("issue:", "");
 
-export function notificationFor(message: Message, authorName: string, place: Place) {
+export function notificationFor(message: Message, authorName: string, place: Place, readable: (text: string) => string = (text) => text) {
   const title =
     place.kind === "dm"
       ? authorName
       : place.kind === "issue"
         ? `${authorName} on ${ISSUE_PREFIX}-${issueNumberOf(place)}`
         : `${authorName} in #${place.name}`;
-  const body = wordsOf(message);
+  const body = readable(wordsOf(message));
   return {
     title,
     body: body.length > 200 ? `${body.slice(0, 199)}…` : body,

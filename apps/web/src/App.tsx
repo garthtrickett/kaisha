@@ -19,6 +19,7 @@ import { issueFromMessage } from "./format";
 import { CustomersPage } from "./Customers";
 import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
+import { readable } from "./mentions";
 import { MailPage, MailThreadPage, NewMailDialog } from "./Mail";
 import { CODE_URL, CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
 import { SearchDialog } from "./Search";
@@ -103,7 +104,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const makeIssue = useCallback((m: Message) => setDraft(issueFromMessage(m)), []);
+  const makeIssue = useCallback((m: Message) => setDraft(issueFromMessage(m, (text) => readable(client.getState(), text))), [client]);
   const showThread = hasThread && route.page === "channel";
 
   return (
@@ -120,7 +121,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
       ) : route.page === "conversation" ? (
         <ConversationPage key={route.conversationId} client={client} id={route.conversationId} onMakeIssue={setDraft} />
       ) : route.page === "customers" ? (
-        <CustomersPage client={client} />
+        <CustomersPage client={client} companyId={route.companyId} />
       ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
       ) : route.page === "code" ? (

@@ -5,6 +5,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { AgentTag } from "./AgentTag";
 import { Attached } from "./Attached";
 import { Body } from "./Body";
+import { MentionArea } from "./MentionArea";
+import { toStored, toTyped } from "./mentions";
 import { useSelector } from "./useSelector";
 
 const REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
@@ -143,6 +145,7 @@ export const Row = memo(function Row({
         <div className="body muted">Message deleted</div>
       ) : editing && live ? (
         <EditBox
+          client={client}
           text={live.body}
           onDone={(text) => {
             setEditing(false);
@@ -219,16 +222,19 @@ export const Row = memo(function Row({
   );
 });
 
-function EditBox({ text, onDone }: { text: string; onDone: (text: string | null) => void }) {
-  const [value, setValue] = useState(text);
+function EditBox({ client, text, onDone }: { client: KaishaClient; text: string; onDone: (text: string | null) => void }) {
+  const [value, setValue] = useState(() => toTyped(client.getState(), text));
+  const save = () => onDone(toStored(client.getState(), value));
   return (
     <div className="edit-box">
-      <textarea
+      <MentionArea
+        client={client}
+        list="below"
         autoFocus
         aria-label="Edit message"
         rows={Math.min(10, value.split("\n").length)}
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onText={setValue}
         onFocus={(e) => e.target.setSelectionRange(value.length, value.length)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -237,11 +243,11 @@ function EditBox({ text, onDone }: { text: string; onDone: (text: string | null)
             onDone(null);
           } else if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            onDone(value);
+            save();
           }
         }}
       />
-      <button className="link" onClick={() => onDone(value)}>
+      <button className="link" onClick={save}>
         Save
       </button>{" "}
       <button className="link" onClick={() => onDone(null)}>

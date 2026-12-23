@@ -11,6 +11,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Body } from "./Body";
 import { IssueCode } from "./Code";
 import { Composer } from "./Composer";
+import { MentionArea } from "./MentionArea";
+import { MentionedIn } from "./MentionedIn";
+import { toStored, toTyped } from "./mentions";
 import { Timeline } from "./Messages";
 import { ISSUES_URL, channelUrl, issueUrl } from "./route";
 import { useSelector } from "./useSelector";
@@ -243,11 +246,12 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
         {key(issue)}
       </header>
       <div className="issue-body">
-        <Editable key={`t${issue.id}`} label="Title" className="title" value={issue.title} required onSave={(title) => update({ title })}>
+        <Editable key={`t${issue.id}`} client={client} label="Title" className="title" value={issue.title} required onSave={(title) => update({ title })}>
           <h1>{issue.title}</h1>
         </Editable>
         <Editable
           key={`d${issue.id}`}
+          client={client}
           label="Description"
           multiline
           value={issue.description}
@@ -266,6 +270,7 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
           )}
         </p>
         <IssueCode client={client} number={issue.number} />
+        <MentionedIn client={client} of={key(issue)} />
       </div>
       <Timeline key={issue.channelId} client={client} channelId={issue.channelId} empty="No comments yet." />
       <Composer key={`composer:${issue.channelId}`} client={client} channelId={issue.channelId} placeholder="Add a comment" />
@@ -275,6 +280,7 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
 
 /** Text that turns into a field when clicked. Saves on Enter or when leaving it; Escape cancels. */
 function Editable(props: {
+  client: KaishaClient;
   label: string;
   value: string;
   multiline?: boolean;
@@ -284,8 +290,9 @@ function Editable(props: {
   children: ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const state = () => props.client.getState();
   if (draft === null) {
-    const edit = () => setDraft(props.value);
+    const edit = () => setDraft(props.multiline ? toTyped(state(), props.value) : props.value);
     return (
       <div
         className={`editable ${props.className ?? ""}`}
@@ -300,18 +307,21 @@ function Editable(props: {
     );
   }
   const save = () => {
-    const value = draft.trim();
+    const value = (props.multiline ? toStored(state(), draft) : draft).trim();
     if (value !== props.value && (value || !props.required)) props.onSave(value);
     setDraft(null);
   };
   return (
-    <textarea
+    <MentionArea
+      client={props.client}
+      suggest={props.multiline ?? false} // titles are plain text
+      list="below"
       autoFocus
       aria-label={props.label}
       className={`editing ${props.className ?? ""}`}
       rows={props.multiline ? Math.min(16, draft.split("\n").length + 2) : 1}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onText={setDraft}
       onBlur={save}
       onKeyDown={(e) => {
         if (e.key === "Escape") setDraft(null);
@@ -411,7 +421,7 @@ export function NewIssueDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(initial.title ?? "");
-  const [description, setDescription] = useState(initial.description ?? "");
+  const [description, setDescription] = useState(() => toTyped(client.getState(), initial.description ?? ""));
   const [fields, setFields] = useState<Fields>({ status: "todo", priority: "none", assigneeId: null, labels: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -423,7 +433,7 @@ export function NewIssueDialog({
     if (busy || !title.trim()) return;
     setBusy(true);
     try {
-      const issue = await client.createIssue({ ...fields, title, description, source: initial.source ?? null });
+      const issue = await client.createIssue({ ...fields, title, description: toStored(client.getState(), description), source: initial.source ?? null });
       onClose();
       location.hash = issueUrl(issue.number);
     } catch (err) {
@@ -440,12 +450,14 @@ export function NewIssueDialog({
         onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void submit()}
       >
         <input autoFocus aria-label="Title" placeholder="Issue title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <textarea
+        <MentionArea
+          client={client}
+          list="below"
           aria-label="Description"
           placeholder="Description"
           rows={6}
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onText={setDescription}
         />
         <IssueFields client={client} value={fields} onChange={(patch) => setFields({ ...fields, ...patch })} />
         {error && <p className="error">{error}</p>}
