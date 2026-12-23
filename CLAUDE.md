@@ -116,6 +116,9 @@ Typing `@` suggests people, issues, customers and resources (`MentionArea`, `men
 - Where text can't link, like notifications and previews, use `withNames` or `readable`.
   Agents get `forAgent`.
 - A reply or draft to a customer is refused if it has one in it.
+- **Who a description or a resource names is told once**, when their name first gets there (`newlyNamed`).
+  Resources save while someone types, so `resource_mentions` remembers whom to tell until nobody
+  has changed the text for a minute, also across a restart.
 
 ## Markdown and resources
 

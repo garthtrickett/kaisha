@@ -61,6 +61,8 @@ function useRoute(client: KaishaClient, route: Route): void {
   useEffect(() => client.openMail(mailId), [client, mailId]);
   const conversationId = route.page === "conversation" ? route.conversationId : null;
   useEffect(() => client.openConversation(conversationId), [client, conversationId]);
+  const resourceId = route.page === "resource" ? route.resourceId : null;
+  useEffect(() => client.openResource(resourceId), [client, resourceId]);
   const messageId = "messageId" in route ? route.messageId : null;
 
   useEffect(() => {

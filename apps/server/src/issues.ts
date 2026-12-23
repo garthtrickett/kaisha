@@ -3,6 +3,8 @@ import {
   CreateIssueRequest,
   ISSUE_PREFIX,
   UpdateIssueRequest,
+  lineNaming,
+  newlyNamed,
   type Issue,
   type IssuePatch,
   type User,
@@ -14,7 +16,8 @@ import { transaction, type Db } from "./db";
 import { HttpError, parseBody } from "./http";
 import { newId } from "./id";
 import { deliver } from "./inbox";
-import type { Notification, Notify } from "./push";
+import { withNames } from "./names";
+import { excerpt, type Notification, type Notify } from "./push";
 import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 
 // --- Pure rules ---
@@ -24,13 +27,19 @@ export const issueWatchers = (issue: Pick<Issue, "creatorId" | "assigneeId">): r
   ...new Set([issue.creatorId, ...(issue.assigneeId ? [issue.assigneeId] : [])]),
 ];
 
-/** Someone newly put on an issue by somebody else, who should be told. */
-export const newAssignee = (before: string | null, issue: Issue, actorId: string): string | null =>
-  issue.assigneeId === before || issue.assigneeId === actorId ? null : issue.assigneeId;
+type Told = Readonly<{ userId: string; why: "assigned" | "named" }>;
 
-const assignmentNotification = (issue: Issue, actor: User): Notification => ({
-  title: `${actor.name} assigned you ${ISSUE_PREFIX}-${issue.number}`,
-  body: issue.title,
+/** Who should hear about a change somebody else made: whoever was put on the issue, and whoever its description newly names. */
+export function whoToTell(before: Pick<Issue, "assigneeId" | "description"> | null, issue: Issue, users: readonly User[], actorId: string): readonly Told[] {
+  const { assigneeId } = issue;
+  const assignee = assigneeId === (before?.assigneeId ?? null) || assigneeId === actorId ? null : assigneeId;
+  const named = newlyNamed(before?.description ?? "", issue.description, users, actorId).filter((id) => id !== assignee);
+  return [...(assignee ? [{ userId: assignee, why: "assigned" as const }] : []), ...named.map((userId) => ({ userId, why: "named" as const }))];
+}
+
+const notificationFor = (why: Told["why"], issue: Issue, actor: User, body: string): Notification => ({
+  title: `${actor.name} ${why === "assigned" ? "assigned you" : "mentioned you in"} ${ISSUE_PREFIX}-${issue.number}`,
+  body,
   url: `/#/i/${issue.number}`,
   tag: issue.id,
 });
@@ -116,18 +125,22 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
     if (assigneeId && !activeUsers(db).some((u) => u.id === assigneeId)) throw new HttpError(400, "No such person");
   }
 
-  /** Inside the transaction that saves `issue`: logs it, and puts it in a new assignee's inbox. */
-  function record(type: "issue.created" | "issue.updated", issue: Issue, assignee: string | null, actor: User) {
-    const saved = recordEvent(db, { type, issue });
-    if (!assignee) return [saved];
+  /** Inside the transaction that saves `issue`: logs it, and puts it in the inbox of whoever should hear. */
+  function record(type: "issue.created" | "issue.updated", issue: Issue, told: readonly Told[], actor: User): readonly Recorded[] {
     const { channelId } = issue;
-    const about = { actorId: actor.id, channelId, threadId: null, cause: { kind: "assigned" as const } };
-    return [saved, deliver(db, { userId: assignee, subject: channelId, about })];
+    const saved = recordEvent(db, { type, issue });
+    const about = { actorId: actor.id, channelId, threadId: null };
+    return [saved, ...told.map(({ userId, why }) => deliver(db, { userId, subject: channelId, about: { ...about, cause: { kind: why } } }))];
   }
 
-  function announce(recorded: readonly Recorded[], issue: Issue, assignee: string | null, actor: User): void {
+  function announce(recorded: readonly Recorded[], issue: Issue, told: readonly Told[], actor: User): void {
     recorded.forEach((r) => live.broadcast(r));
-    if (assignee) notify([assignee], assignmentNotification(issue, actor));
+    const users = activeUsers(db);
+    for (const { userId, why } of told) {
+      const user = users.find((u) => u.id === userId);
+      const body = why === "named" && user ? withNames(db, lineNaming(issue.description, user)) : issue.title;
+      notify([userId], notificationFor(why, issue, actor, excerpt(body)));
+    }
   }
 
   return new Hono<AuthedEnv>()
@@ -135,7 +148,7 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
       const req = await parseBody(c, CreateIssueRequest);
       checkAssignee(req);
       const me = c.get("user");
-      const { issue, assignee, recorded } = transaction(db, () => {
+      const { issue, told, recorded } = transaction(db, () => {
         const { n } = db.prepare("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM issues").get() as { n: number };
         const channel = insertChannel(db, {
           name: `issue:${n}`,
@@ -173,10 +186,10 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
           issue.createdAt,
           issue.updatedAt,
         );
-        const assignee = newAssignee(null, issue, me.id);
-        return { issue, assignee, recorded: record("issue.created", issue, assignee, me) };
+        const told = whoToTell(null, issue, activeUsers(db), me.id);
+        return { issue, told, recorded: record("issue.created", issue, told, me) };
       });
-      announce(recorded, issue, assignee, me);
+      announce(recorded, issue, told, me);
       return c.json({ issue }, 201);
     })
 
@@ -187,13 +200,13 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
       if (!before) throw new HttpError(404, "Issue not found");
       const issue: Issue = { ...before, ...patch, version: before.version + 1, updatedAt: Date.now() };
       const me = c.get("user");
-      const assignee = newAssignee(before.assigneeId, issue, me.id);
+      const told = whoToTell(before, issue, activeUsers(db), me.id);
       const recorded = transaction(db, () => {
         updateIssue(db, issue);
         setWatchers(db, issue.channelId, issueWatchers(issue));
-        return record("issue.updated", issue, assignee, me);
+        return record("issue.updated", issue, told, me);
       });
-      announce(recorded, issue, assignee, me);
+      announce(recorded, issue, told, me);
       return c.json({ issue });
     });
 }

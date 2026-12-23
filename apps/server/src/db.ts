@@ -400,6 +400,16 @@ const MIGRATIONS: readonly string[] = [
   -- They're saved while being typed, so only the latest event of each is kept.
   CREATE INDEX events_resource ON events (json_extract(event, '$.resource.id')) WHERE json_extract(event, '$.type') = 'resource.saved';
   `,
+  `
+  -- Who was named in a resource, and by whom. They're told once whoever is writing stops for a while.
+  CREATE TABLE resource_mentions (
+    resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    by_id TEXT NOT NULL REFERENCES users(id),
+    told INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (resource_id, user_id)
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

@@ -114,6 +114,7 @@ export type State = Readonly<{
   supportMessages: Readonly<Record<string, SupportMessage>>;
   loadedConversations: readonly string[];
   openConversationId: string | null;
+  openResourceId: string | null;
   resources: Readonly<Record<string, Resource>>;
   unsaved: Readonly<Record<string, Unsaved>>;
   outbox: readonly (PendingMessage | PendingAnswer)[];
@@ -157,6 +158,7 @@ export const initialState: State = {
   supportMessages: {},
   loadedConversations: [],
   openConversationId: null,
+  openResourceId: null,
   resources: {},
   unsaved: {},
   outbox: [],
@@ -201,6 +203,7 @@ export type Proposal =
   | { type: "resource.discarded"; resourceId: string }
   | { type: "support"; conversationId: string; messages: readonly SupportMessage[] }
   | { type: "support.opened"; conversationId: string | null }
+  | { type: "resource.opened"; resourceId: string | null }
   | { type: "channel.opened"; channelId: string | null }
   | { type: "channel.read"; channelId: string }
   | { type: "target"; messageId: string | null }
@@ -380,6 +383,9 @@ export function present(state: State, p: Proposal): State {
 
     case "support.opened":
       return p.conversationId === state.openConversationId ? state : { ...state, openConversationId: p.conversationId };
+
+    case "resource.opened":
+      return p.resourceId === state.openResourceId ? state : { ...state, openResourceId: p.resourceId };
 
     case "channel.opened":
       if (p.channelId === state.activeChannelId) return state;
@@ -771,6 +777,7 @@ function isOnScreen(s: State, item: InboxItem): boolean {
       const id = item.cause.conversationId;
       return s.openConversationId === id && s.loadedConversations.includes(id);
     }
+    if (item.cause.kind === "resource") return s.openResourceId === item.cause.resourceId;
     if (item.cause.kind === "checks" || item.cause.kind === "main") return false; // seeing the issue isn't seeing what failed
     const id = item.cause.mailThreadId;
     return s.openMailId === id && s.mail[id] !== undefined && !s.staleMail.includes(id);

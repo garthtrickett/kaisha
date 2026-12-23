@@ -32,7 +32,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       {
         route: "GET /api/inbox",
         about:
-          "Everything that needs you and isn't done: mentions, direct messages, replies, issues assigned to you and, with support access, customers' requests. Returns `{ items, messages }`. Add `?wait=50` and it answers the moment something is `unread`, or after that many seconds. Mark items `read` or `done` as you handle them, or it answers straight away every time.",
+          "Everything that needs you and isn't done: mentions (in messages, issues' descriptions and resources), direct messages, replies, issues assigned to you and, with support access, customers' requests. Returns `{ items, messages }`. Add `?wait=50` and it answers the moment something is `unread`, or after that many seconds. Mark items `read` or `done` as you handle them, or it answers straight away every time.",
       },
       {
         route: "PATCH /api/inbox/:id",
@@ -116,7 +116,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       { route: "POST /api/resources", about: "Adds a document in Markdown, for the whole team. They're all in the snapshot's `resources`.", body: CreateResourceRequest },
       {
         route: "PATCH /api/resources/:id",
-        about: "Changes the title, the text or both. `text.body` replaces all of it, and `text.basedOn` is the `version` you read. 409 if someone has changed the text since: read it again, then make your change to that.",
+        about: "Changes the title, the text or both. `text.body` replaces all of it, and `text.basedOn` is the `version` you read. People it newly names with `@name` are told once nobody has changed it for a minute. 409 if someone has changed the text since: read it again, then make your change to that.",
         body: UpdateResourceRequest,
       },
       { route: "DELETE /api/resources/:id", about: "Deletes it for everyone and for good. Agents can only delete their own." },

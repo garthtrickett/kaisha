@@ -151,6 +151,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   const end = `(item ${itemRef(item)})`;
   if (!("channelId" in item)) {
     const { cause } = item;
+    if (cause.kind === "resource") return `${nameOf(s, "actorId" in item ? item.actorId : null)} mentioned you in ${forAgent(s, refTo({ kind: "resource", id: cause.resourceId }))} ${end}`;
     if (cause.kind === "main") return `The main branch of ${cause.repo} is broken, since "${cause.title}" by ${cause.by}: ${cause.url} ${end}`;
     if (cause.kind === "checks") return `${cause.problem === "tests" ? "Tests failed on" : "Conflicts with the main branch:"} ${cause.branch} in ${cause.repo}, ${cause.issueNumber === null ? "about no issue" : `for ${ISSUE_PREFIX}-${cause.issueNumber}`}: ${cause.url} ${end}`;
     return cause.kind === "support" ? `Customer request ${cause.conversationId}, ${cause.title}: ${cause.preview} ${end}` : `Email from ${cause.from}: ${cause.subject} ${end}`;
@@ -158,6 +159,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   const { cause, channelId } = item;
   const place = placeOf(s, channelId);
   if (cause.kind === "assigned") return `${nameOf(s, item.actorId)} assigned you ${place} ${end}`;
+  if (cause.kind === "named") return `${nameOf(s, item.actorId)} mentioned you in the description of ${place} ${end}`;
   const message = s.inbox.messages.find((m) => m.id === cause.messageId);
   // A mention in a channel is answered in a thread under it.
   const thread = item.threadId ?? (place.startsWith("#") ? cause.messageId : null);

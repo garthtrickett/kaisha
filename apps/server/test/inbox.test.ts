@@ -99,4 +99,26 @@ describe("inbox", () => {
     await call(a, `/api/channels/${general}/messages`, body);
     expect(await inbox(b)).toMatchObject([{ version: 1 }]);
   });
+
+  it("tells people once that an issue's description names them", async () => {
+    const { a, b, call, inbox, idOf, notified, mark } = await team();
+    const describe = (id: string, description: string, who = a) => call(who, `/api/issues/${id}`, { description }, "PATCH");
+    const { issue } = await (await call(a, "/api/issues", { title: "T", description: "By @alice\n\n```\n@bob\n```\n- [ ] **@bob** checks `x`" })).json();
+    expect(await inbox(b)).toMatchObject([{ channelId: issue.channelId, actorId: idOf("alice"), cause: { kind: "named" } }]);
+    expect(await inbox(a)).toEqual([]);
+    expect(notified).toEqual([{ to: [idOf("bob")], notification: { title: "alice mentioned you in KAI-1", body: "**@bob** checks `x`", url: "/#/i/1", tag: issue.id } }]);
+    await mark(b, (await inbox(b))[0]!, "done");
+    await describe(issue.id, "@bob does it");
+    await describe(issue.id, "@bob and @alice do it", b);
+    expect(await inbox(b)).toEqual([]);
+    expect(await inbox(a)).toMatchObject([{ actorId: idOf("bob"), cause: { kind: "named" } }]);
+    expect(notified.length).toBe(2);
+  });
+
+  it("says who is assigned and named only that they're assigned", async () => {
+    const { a, b, call, inbox, idOf, notified } = await team();
+    await call(a, "/api/issues", { title: "T", description: "For @bob", assigneeId: idOf("bob") });
+    expect(await inbox(b)).toMatchObject([{ cause: { kind: "assigned" } }]);
+    expect(notified.map((n) => n.notification.title)).toEqual(["alice assigned you KAI-1"]);
+  });
 });

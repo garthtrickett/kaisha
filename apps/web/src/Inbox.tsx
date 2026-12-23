@@ -1,14 +1,21 @@
 import { channelTitle, selectInbox, type KaishaClient, type State } from "@kaisha/client";
-import { ISSUE_PREFIX, wordsOf, type InboxItem } from "@kaisha/protocol";
+import { ISSUE_PREFIX, lineNaming, wordsOf, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
 import { when } from "./format";
 import { useShortcut } from "./Issues";
 import { readable } from "./mentions";
-import { CODE_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
+import { CODE_URL, channelUrl, issueUrl, mailUrl, resourceUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 /** How an item reads in the list and where it leads. */
 function describe(s: State, item: InboxItem): { title: string; preview: string; url: string } {
+  /** The line that names the user. Empty if it's gone by now. */
+  const naming = (text: string) => (s.me ? readable(s, lineNaming(text, s.me)) : "");
+  if ("actorId" in item && !("channelId" in item)) {
+    const { resourceId } = item.cause;
+    const resource = s.resources[resourceId];
+    return { title: `${s.users[item.actorId]?.name ?? "Someone"} mentioned you in ${resource?.title ?? "a resource"}`, preview: naming(resource?.body ?? ""), url: resourceUrl(resourceId) };
+  }
   if (!("channelId" in item)) {
     if (item.cause.kind === "support") {
       return { title: item.cause.title, preview: item.cause.preview, url: supportUrl(item.cause.conversationId) };
@@ -34,6 +41,10 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
   const url = issue ? issueUrl(issue.number, messageId) : channelUrl(item.channelId, messageId);
   if (cause.kind === "assigned") {
     return { title: `${who} assigned you ${ISSUE_PREFIX}-${issue?.number}`, preview: issue?.title ?? "", url };
+  }
+
+  if (cause.kind === "named") {
+    return { title: `${who} mentioned you in ${ISSUE_PREFIX}-${issue?.number} ${issue?.title ?? ""}`, preview: naming(issue?.description ?? ""), url };
   }
 
   const message = s.messages[cause.messageId];

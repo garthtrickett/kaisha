@@ -279,6 +279,11 @@ export class KaishaClient {
     this.present({ type: "support.opened", conversationId });
   }
 
+  /** Null when no resource is on screen. */
+  openResource(resourceId: string | null): void {
+    this.present({ type: "resource.opened", resourceId });
+  }
+
   openThread(parentId: string): void {
     this.present({ type: "thread.opened", parentId });
   }

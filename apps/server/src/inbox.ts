@@ -1,5 +1,5 @@
 /** Inbox slice: everything that needs someone, in one list. Other slices put things in with `deliver`. */
-import { UpdateInboxRequest, type CodeInboxItem, type EmailInboxItem, type InboxItem, type MainInboxItem, type SupportInboxItem, type TeamInboxItem } from "@kaisha/protocol";
+import { UpdateInboxRequest, type CodeInboxItem, type EmailInboxItem, type InboxItem, type MainInboxItem, type ResourceInboxItem, type SupportInboxItem, type TeamInboxItem } from "@kaisha/protocol";
 import { Hono } from "hono";
 import type { AuthedEnv } from "./auth";
 import { transaction, type Db } from "./db";
@@ -11,7 +11,7 @@ import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 export type InboxEntry = Readonly<{ userId: string; subject: string; at?: number; about: About }>;
 
 type Common = "id" | "version" | "state" | "at";
-type About = Omit<TeamInboxItem, Common> | Omit<EmailInboxItem, Common> | Omit<SupportInboxItem, Common> | Omit<CodeInboxItem, Common> | Omit<MainInboxItem, Common>;
+type About = Omit<TeamInboxItem, Common> | Omit<ResourceInboxItem, Common> | Omit<EmailInboxItem, Common> | Omit<SupportInboxItem, Common> | Omit<CodeInboxItem, Common> | Omit<MainInboxItem, Common>;
 
 /** Plenty to work through. Older ones come back into view, on the next load, as these are done. */
 const MAX_OPEN = 200;
