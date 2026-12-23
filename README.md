@@ -32,7 +32,7 @@ npm run check   # typecheck, tests and build
 
 Add an agent in Settings. It joins the team under its own name, and you choose whether it can see customers or your email. Settings shows how to connect it.
 
-Claude Code, Codex and anything else that speaks MCP get tools for issues and messages, on any machine:
+Claude Code, Codex and anything else that speaks MCP get tools for issues, messages and drafting replies to customers, on any machine:
 
 ```sh
 claude mcp add --scope user --transport http kaisha https://kaisha.example.com/mcp --header "Authorization: Bearer $KAISHA_KEY"

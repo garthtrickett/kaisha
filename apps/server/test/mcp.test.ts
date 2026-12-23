@@ -1,11 +1,11 @@
-import type { Snapshot } from "@kaisha/protocol";
+import type { AgentAccess, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import { setup } from "./helpers";
 
-async function world() {
+async function world(access?: AgentAccess) {
   const t = setup();
   const alice = await t.login("alice");
-  const { key } = await (await t.call(alice, "/api/agents", { name: "helper" })).json();
+  const { key } = await (await t.call(alice, "/api/agents", { name: "helper", access })).json();
   const post = (body: unknown, headers: Record<string, string> = { authorization: `Bearer ${key}` }) =>
     t.app.request("/mcp", {
       method: "POST",
@@ -83,6 +83,36 @@ describe("MCP", () => {
     const [, newer] = /@helper sure\? \(item (\S+)\)/.exec(await use("overview"))!;
     expect(await use("finish_item", { item: newer })).toBe("Done.");
     expect(await use("overview")).toContain("Needs you:\nNothing.");
+  });
+
+  it("drafts replies to customers for a person to send", async () => {
+    const { use, rpc, call, alice, mail, snapshot } = await world({ support: "draft", email: false });
+    await call(alice, "/api/customers", { company: "Clinic", name: "Cleo", email: "cleo@clinic.test" });
+    await call("", "/api/support/link", { email: "cleo@clinic.test" });
+    const token = mail.at(-1)!.text.match(/signin\/(\S+)/)![1];
+    const cleo = (await call("", "/api/support/verify", { token })).headers.get("set-cookie")!.split(";")[0]!;
+    await call(cleo, "/api/support/requests", { body: "Calls drop", clientId: "q" });
+    const emailed = mail.length;
+
+    const [, id] = /(\w+) \[waiting for us\] Cleo at Clinic: Calls drop/.exec(await use("list_requests"))!;
+    expect(await use("overview")).toContain(`Customer request ${id}`);
+    expect(await use("draft_reply", { request: id, reply: "Looking into it" })).toMatch(/^Drafted for Cleo at Clinic\. NOT sent/);
+    expect(await use("add_note", { request: id, note: "Same as last week" })).toContain("can't see it");
+    expect(await use("read_request", { request: id })).toMatch(
+      /CUSTOMER Cleo at Clinic: Calls drop\n.*TEAM NOTE by helper: Same as last week\n\nDraft by helper, not sent:\nLooking into it$/,
+    );
+    expect((await snapshot()).conversations).toMatchObject([{ waiting: true, draft: { body: "Looking into it" } }]);
+    expect(await (await call(cleo, `/api/support/requests/${id}`)).text()).not.toMatch(/Looking into it|last week/);
+    expect(mail).toHaveLength(emailed);
+    expect(await use("read_request", { request: "nope" })).toMatch(/^ERROR: There's no customer request nope/);
+    expect(JSON.stringify(await rpc("tools/list", {}))).toContain("draft_reply");
+  });
+
+  it("shows no sign of customers without access to them", async () => {
+    const { use, rpc } = await world();
+    const { tools } = await rpc("tools/list", {});
+    expect(tools.map((t: { name: string }) => t.name).filter((n: string) => /request|reply|note/.test(n))).toEqual([]);
+    expect(await use("draft_reply", { request: "x", reply: "y" }).catch(() => "refused")).toBe("refused");
   });
 
   it("writes to a person directly, and can't read anyone else's", async () => {

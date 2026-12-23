@@ -185,7 +185,7 @@ curl -H "Authorization: Bearer $KAISHA_KEY" ${appUrl}/api/snapshot
 ## Without any of this: MCP
 
 If you can use MCP servers, connect to \`${appUrl}/mcp\` (streamable HTTP) with the same Authorization header. You get tools
-for issues, messages and what needs you, which take names like KAI-1, #general and @jo. These routes do the rest.
+for issues, messages, what needs you and (with support access) customers' requests, which take names like KAI-1, #general and @jo. These routes do the rest.
 
 ## Working as a teammate
 
