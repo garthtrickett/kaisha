@@ -16,7 +16,9 @@ const toChange = ({ pushed_by, issues, landing, ...r }: Row): CodeChange => ({
   landing: landing ? (JSON.parse(landing) as CodeChange["landing"]) : null,
 });
 
-export const listCode = (db: Db): CodeChange[] => (db.prepare("SELECT * FROM code_changes ORDER BY at").all() as Row[]).map(toChange);
+/** What's still worth showing: anything for an issue, and whatever is open. */
+export const listCode = (db: Db): CodeChange[] =>
+  (db.prepare("SELECT * FROM code_changes WHERE issues != '[]' OR state = 'open' ORDER BY at").all() as Row[]).map(toChange);
 
 const codeIn = (db: Db, repo: string): CodeChange[] =>
   (db.prepare("SELECT * FROM code_changes WHERE repo = ?").all(repo) as Row[]).map(toChange);
@@ -32,14 +34,14 @@ export function getChange(db: Db, id: string): CodeChange | null {
 export function saveChange(db: Db, c: NewChange): Recorded {
   const { version } = db
     .prepare(
-      `INSERT INTO code_changes (id, version, repo, branch, sha, title, url, issues, state, checks, pushed_by, at, landing)
-       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO code_changes (id, version, repo, branch, sha, title, url, issues, state, checks, pushed_by, at, since, landing)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET version = version + 1, sha = excluded.sha, title = excluded.title, url = excluded.url,
          issues = excluded.issues, state = excluded.state, checks = excluded.checks, pushed_by = excluded.pushed_by, at = excluded.at,
-         landing = excluded.landing
+         since = excluded.since, landing = excluded.landing
        RETURNING version`,
     )
-    .get(c.id, c.repo, c.branch, c.sha, c.title, c.url, JSON.stringify(c.issues), c.state, c.checks, c.by, c.at, c.landing && JSON.stringify(c.landing)) as { version: number };
+    .get(c.id, c.repo, c.branch, c.sha, c.title, c.url, JSON.stringify(c.issues), c.state, c.checks, c.by, c.at, c.since, c.landing && JSON.stringify(c.landing)) as { version: number };
   return recordEvent(db, { type: "code.saved", change: { ...c, version } });
 }
 
@@ -97,19 +99,18 @@ export type Effects = Readonly<{ recorded: readonly Recorded[]; told: readonly T
 
 /**
  * Tells whoever opened the issue, is on it or wanted this to land. An agent may not be looking, so
- * its person counts too. One item each, about the first issue. Call inside a transaction.
+ * its person counts too. One item each, about the first issue if there is one. Call inside a transaction.
  */
 export function tellStuck(db: Db, change: CodeChange, problem: "tests" | "conflict"): Effects {
-  const issue = change.issues.map((n) => issueByNumber(db, n)).find((i) => i !== null);
-  if (!issue) return { recorded: [], told: [] };
-  const ids = [...issueWatchers(issue), ...(change.landing ? [change.landing.by] : [])];
+  const issue = change.issues.map((n) => issueByNumber(db, n)).find((i) => i !== null) ?? null;
+  const ids = [...(issue ? issueWatchers(issue) : []), ...(change.landing ? [change.landing.by] : [])];
   const to = [...new Set(ids.flatMap((id) => [id, getUser(db, id)?.agentOf ?? id]))].filter((id) => getUser(db, id)?.removed === false);
   const url = problem === "tests" ? `https://github.com/${change.repo}/commit/${change.sha}/checks` : change.url;
-  const cause = { kind: "checks" as const, problem, issueNumber: issue.number, repo: change.repo, branch: change.branch, url };
+  const cause = { kind: "checks" as const, problem, issueNumber: issue && issue.number, repo: change.repo, branch: change.branch, url };
   const notification: Notification = {
     title: problem === "tests" ? `Tests failed on ${change.branch}` : `${change.branch} conflicts with the main branch`,
-    body: `${ISSUE_PREFIX}-${issue.number} ${issue.title}`,
-    url: `/#/i/${issue.number}`,
+    body: issue ? `${ISSUE_PREFIX}-${issue.number} ${issue.title}` : change.title,
+    url: issue ? `/#/i/${issue.number}` : "/#/code",
     tag: subjectOf(change),
   };
   return { recorded: to.map((userId) => deliver(db, { userId, subject: subjectOf(change), about: { cause } })), told: [{ to, notification }] };
@@ -138,7 +139,7 @@ export function takeMainChecks(db: Db, repo: CodeRepo, checks: CodeRepo["checks"
     const landers = codeAt(db, repo.name, repo.sha).flatMap((c) => (c.landing ? [c.landing.by] : []));
     const to = activeUsers(db).filter((u) => u.agentOf === null || landers.includes(u.id)).map((u) => u.id);
     const cause = { kind: "main" as const, repo: repo.name, title: repo.title, by: repo.by, url: `https://github.com/${repo.name}/commit/${repo.sha}/checks` };
-    const notification: Notification = { title: `${repo.branch} is broken in ${repo.name}`, body: `${repo.title} · ${repo.by}`, url: "/#/inbox", tag: mainSubject(repo.name) };
+    const notification: Notification = { title: `${repo.branch} is broken in ${repo.name}`, body: `${repo.title} · ${repo.by}`, url: "/#/code", tag: mainSubject(repo.name) };
     return { recorded: [...recorded, ...to.map((userId) => deliver(db, { userId, subject: mainSubject(repo.name), about: { cause } }))], told: [{ to, notification }] };
   });
 }

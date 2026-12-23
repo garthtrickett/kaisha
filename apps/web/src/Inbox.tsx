@@ -3,7 +3,7 @@ import { ISSUE_PREFIX, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
 import { when } from "./format";
 import { useShortcut } from "./Issues";
-import { channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
+import { CODE_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 /** How an item reads in the list and where it leads. */
@@ -18,9 +18,9 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
     }
     if (item.cause.kind === "checks") {
       const { branch, repo, issueNumber, problem } = item.cause;
-      const about = Object.values(s.issues).find((i) => i.number === issueNumber)?.title ?? "";
+      const about = Object.values(s.issues).find((i) => i.number === issueNumber);
       const title = problem === "tests" ? `Tests failed on ${branch}` : `${branch} conflicts with the main branch`;
-      return { title, preview: `${ISSUE_PREFIX}-${issueNumber} ${about} · ${repo}`, url: issueUrl(issueNumber) };
+      return { title, preview: about ? `${ISSUE_PREFIX}-${about.number} ${about.title} · ${repo}` : repo, url: about ? issueUrl(about.number) : CODE_URL };
     }
     const { from, subject, preview, mailThreadId } = item.cause;
     return { title: from, preview: [subject, preview].filter(Boolean).join(" · "), url: mailUrl(mailThreadId) };

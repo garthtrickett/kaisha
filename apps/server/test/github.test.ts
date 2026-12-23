@@ -118,8 +118,19 @@ describe("pushes", () => {
     await push("al/kai-1-tidy", [{ id: "a1", message: "Needed for KAI-3, unlike KAI-99" }, { id: "a2", message: "Merge main: KAI-2", distinct: false }]);
     expect(await code()).toMatchObject([{ issues: [1, 3] }]);
     expect(await statuses()).toEqual(["in_progress", "todo", "todo"]);
-    await push("something-else", [{ id: "b1", message: "Nothing to see" }]);
-    expect(await code()).toHaveLength(1);
+  });
+
+  it("show every branch where the team works, for as long as it's open", async () => {
+    const { push, code, statuses } = await world();
+    await push("elsewhere", [{ id: "b1", message: "Not about any issue" }]);
+    expect(await code()).toEqual([]);
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    await push("tidy", [{ id: "b1", message: "Tidy" }], { at: 2000 });
+    await push("tidy", [{ id: "b2", message: "Tidy more" }], { at: 3000 });
+    expect(await code()).toMatchObject([{ branch: "kai-1" }, { branch: "tidy", issues: [], title: "Tidy more", since: 2_000_000, at: 3_000_000 }]);
+    expect(await statuses()).toEqual(["in_progress", "todo", "todo"]);
+    await push("tidy", [], { deleted: true, at: 4000 });
+    expect(await code()).toMatchObject([{ branch: "kai-1" }]);
   });
 
   it("land a branch, and finish what it fixes", async () => {
@@ -364,8 +375,9 @@ describe("landing", () => {
       const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "land_branch", arguments: args } });
       return (await app.request("/mcp", { method: "POST", headers, body })).text();
     };
-    expect(await use({ issue: "KAI-2" })).toContain("Push one named kai-2 first");
-    expect(await use({ issue: "KAI-1" })).toContain("Landed kai-1 on the main branch of acme/app");
+    expect(await use({ issue: "KAI-2" })).toContain("named kai-2");
+    expect(await use({})).toContain("Pass the issue or the branch");
+    expect(await use({ branch: "kai-1" })).toContain("Landed kai-1 on the main branch of acme/app");
     expect(await code()).toMatchObject([{ state: "landed" }]);
   });
 });

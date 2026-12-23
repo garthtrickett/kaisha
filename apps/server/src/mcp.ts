@@ -23,6 +23,7 @@ import {
   SupportMessagesResponse,
   UpdateIssueRequest,
   type CodeChange,
+  type CodeRepo,
   type Conversation,
   type InboxItem,
   type Issue,
@@ -114,6 +115,18 @@ function messageLine(s: Snapshot, m: Message): string {
 const codeLine = (c: CodeChange): string =>
   `${c.state === "landed" ? "Landed" : c.state === "deleted" ? "Deleted" : "In progress"}, ${c.checks === "none" ? "no test results" : `tests ${c.checks}`}${c.state === "open" && c.landing ? ", lands once they pass" : ""}: ${c.branch} in ${c.repo}, "${c.title}" by ${c.by} (${c.url})`;
 
+const DAY_MS = 24 * 60 * 60_000;
+
+function repoText(s: Snapshot, r: CodeRepo, now: number): string {
+  const open = s.code.filter((c) => c.repo === r.name && c.state === "open").sort((a, b) => a.since - b.since);
+  const lines = open.map((c) => {
+    const days = Math.floor((now - c.since) / DAY_MS);
+    return `- ${days > 0 ? `OPEN ${days} ${days === 1 ? "DAY" : "DAYS"}. ` : ""}${codeLine(c)}${c.issues.length ? ` for ${c.issues.map((n) => `${ISSUE_PREFIX}-${n}`).join(", ")}` : ""}`;
+  });
+  const main = `${r.branch}: ${r.checks === "failed" ? "BROKEN" : r.checks === "none" ? "no test results" : `tests ${r.checks}`}, latest "${r.title}" by ${r.by} (${time(r.at)})`;
+  return `${r.name}\n${main}\nOpen branches:\n${listOr(lines, "None.")}`;
+}
+
 /** The item with when it last changed, so finishing it never hides something newer. */
 const itemRef = (item: InboxItem): string => `${item.id}@${item.at}`;
 
@@ -122,7 +135,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   if (!("channelId" in item)) {
     const { cause } = item;
     if (cause.kind === "main") return `The main branch of ${cause.repo} is broken, since "${cause.title}" by ${cause.by}: ${cause.url} ${end}`;
-    if (cause.kind === "checks") return `${cause.problem === "tests" ? "Tests failed on" : "Conflicts with the main branch:"} ${cause.branch} in ${cause.repo}, for ${ISSUE_PREFIX}-${cause.issueNumber}: ${cause.url} ${end}`;
+    if (cause.kind === "checks") return `${cause.problem === "tests" ? "Tests failed on" : "Conflicts with the main branch:"} ${cause.branch} in ${cause.repo}, ${cause.issueNumber === null ? "about no issue" : `for ${ISSUE_PREFIX}-${cause.issueNumber}`}: ${cause.url} ${end}`;
     return cause.kind === "support" ? `Customer request ${cause.conversationId}, ${cause.title}: ${cause.preview} ${end}` : `Email from ${cause.from}: ${cause.subject} ${end}`;
   }
   const { cause, channelId } = item;
@@ -298,18 +311,29 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
   );
 
   server.registerTool(
+    "list_code",
+    {
+      description: "The repositories the team works in: how each main branch is doing, and every open branch, the oldest first. Branches should land within a day.",
+      annotations: READS,
+    },
+    () => say(s.repos.map((r) => repoText(s, r, Date.now())).join("\n\n") || "None yet. Push a branch named after an issue, like kai-7, and its repository shows up."),
+  );
+
+  server.registerTool(
     "land_branch",
     {
       description:
-        "Lands an issue's branch: brings it up to date with the main branch, waits for its tests, merges it, deletes it and finishes the issue. Push everything first.",
-      inputSchema: z.object({ issue: issueKey, branch: z.string().optional().describe("Only needed if the issue has several") }),
+        "Lands a branch, by its issue or its name: brings it up to date with the main branch, waits for its tests, merges it, deletes it and finishes the issue. Push everything first.",
+      inputSchema: z.object({ issue: issueKey.optional(), branch: z.string().optional().describe("If it's about no issue, or the issue has several") }),
       annotations: WRITES,
     },
     async ({ issue, branch }) => {
-      const found = findIssue(s, issue);
-      const open = s.code.filter((c) => c.state === "open" && c.issues.includes(found.number) && (!branch || c.branch === branch));
-      if (!open.length) throw new Problem(`There's no open branch ${branch ?? ""} for ${keyOf(found)}. Push one named ${keyOf(found).toLowerCase()} first.`);
-      if (open.length > 1) throw new Problem(`${keyOf(found)} has several branches. Pass one: ${open.map((c) => `${c.branch} in ${c.repo}`).join(", ")}.`);
+      if (!issue && !branch) throw new Problem("Pass the issue or the branch to land.");
+      const number = issue && findIssue(s, issue).number;
+      const open = s.code.filter((c) => c.state === "open" && (!number || c.issues.includes(number)) && (!branch || c.branch === branch));
+      const wanted = [branch, issue && `for ${issue.toUpperCase()}`].filter(Boolean).join(" ");
+      if (!open.length) throw new Problem(`There's no open branch ${wanted}. Push it first${number ? `, named kai-${number}` : ""}. list_code shows what's open.`);
+      if (open.length > 1) throw new Problem(`There are several branches ${wanted}. Pass the issue and branch of one: ${open.map((c) => `${c.branch} in ${c.repo}`).join(", ")}.`);
       const { change } = await call("/api/github/land", CodeChangeResponse, "POST", { id: open[0]!.id, landing: true });
       return say(
         change.state === "landed"

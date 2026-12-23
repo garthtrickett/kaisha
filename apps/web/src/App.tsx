@@ -2,6 +2,7 @@ import {
   selectChannels,
   selectDmWith,
   selectInboxUnread,
+  selectIsMainBroken,
   selectIssue,
   selectOpenThreadParent,
   selectTeam,
@@ -12,12 +13,13 @@ import type { Message, NewIssue, User } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { AgentTag } from "./AgentTag";
 import { ChannelPane, ThreadPane } from "./Chat";
+import { CodePage } from "./Code";
 import { issueFromMessage } from "./format";
 import { CustomersPage } from "./Customers";
 import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
 import { MailPage, MailThreadPage, NewMailDialog } from "./Mail";
-import { CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
+import { CODE_URL, CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
 import { SearchDialog } from "./Search";
 import { SettingsDialog } from "./Settings";
 import { ConfirmSignIn, SignIn } from "./SignIn";
@@ -120,6 +122,8 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
         <CustomersPage client={client} />
       ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
+      ) : route.page === "code" ? (
+        <CodePage client={client} />
       ) : route.page === "issue" ? (
         <IssuePage client={client} number={route.number} />
       ) : (
@@ -171,6 +175,8 @@ function Sidebar({
     Object.values(s.issues).reduce((n, i) => n + (s.unread[i.channelId]?.mentions ?? 0), 0),
   );
   const waiting = useSelector(client, selectWaiting);
+  const hasRepos = useSelector(client, (s) => Object.keys(s.repos).length > 0);
+  const isMainBroken = useSelector(client, selectIsMainBroken);
   const status = useSelector(client, (s) => s.status);
   const me = useSelector(client, (s) => s.me);
 
@@ -198,6 +204,11 @@ function Sidebar({
         <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
           Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
         </a>
+        {hasRepos && (
+          <a href={CODE_URL} className={`channel ${route.page === "code" ? "active" : ""}`}>
+            Code {isMainBroken && <span className="badge">main is broken</span>}
+          </a>
+        )}
         <a href={SUPPORT_URL} className={`channel ${route.page === "support" || route.page === "conversation" ? "active" : ""}`}>
           Support {waiting > 0 && <span className="badge">{waiting}</span>}
         </a>
