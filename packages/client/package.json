@@ -1,0 +1,7 @@
+{
+  "name": "@kaisha/client",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@kaisha/protocol": "*" }
+}

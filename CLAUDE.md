@@ -1,0 +1,71 @@
+# Kaisha
+
+All-in-one company app: chat, issues and email in one place. Built from
+scratch, dogfooded on our own team first.
+
+## Stack
+
+TypeScript everywhere. Server: Hono on Node with `node:sqlite` and `ws`.
+Web: React + Vite. npm workspaces:
+
+```
+packages/protocol   zod schemas shared by server and clients (the wire contract)
+packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
+apps/server         vertical slices: auth, chat, sync (+ issues, inbox, email later)
+apps/web            React UI that renders from the client's state
+```
+
+SQLite is a deliberate choice for the dogfood phase. Postgres is the planned
+path if we run multiple server processes or sell multi-tenant.
+
+## Code standards
+
+- **Minimal abstractions.** Abstractions are discovered while building, not
+  planned. Don't add an interface, layer or helper until real code needs it.
+- **Immutable everywhere it makes sense.** State, entities and values passed
+  between functions are never mutated. Local mutation inside a function that
+  nothing outside can observe is fine.
+- **Vertical slices.** Organize by feature (`auth`, `chat`, `sync`, ...), not
+  by layer. A slice starts as one file and splits when it grows. Slices may
+  call each other's exports, not their internals.
+- **Pure functions, impure boundaries.** Decisions live in pure functions.
+  I/O (database, network, timers, randomness, clocks) lives in a thin shell
+  around them. On the server: read in the shell, decide purely, then write.
+- **Validate at the edges, trust inside.** Parse untrusted data (HTTP bodies,
+  WebSocket frames, stored JSON) with zod once, where it enters. Past that
+  point trust the types.
+- **Make illegal states unrepresentable.** Discriminated unions over loose
+  combinations of booleans and optionals.
+- **Expected failures are values, exceptions are for bugs.** Pure decisions
+  return problems as data. The HTTP shell may turn one into an `HttpError`.
+- **Test at the slice boundary.** Through the HTTP API and client actions,
+  plus unit tests for the pure model. Don't mock internals. Every bug fix
+  comes with a test that reproduces it.
+- **Protocol and schema changes are backward-compatible.** Cached clients
+  outlive a deploy. Migrations are append-only.
+- **Nothing slow on the interaction path.** No network wait between a keypress
+  and the screen updating; budget 50 ms from input to paint.
+
+## Client architecture (SAM)
+
+`packages/client/src/model.ts` is pure: `present(state, proposal) → state`,
+selectors, and `nextActions(state) → effects`. `client.ts` is the shell: it
+runs actions (I/O), feeds results to `present`, and executes the effects
+`nextActions` asks for. UIs only call client actions and render selectors.
+
+## Sync
+
+Every server write appends to an event log (`events` table) in the same
+transaction and broadcasts `{ seq, event }`. Clients track the last applied
+`seq` and reconnect with `/ws?after=<seq>` to receive what they missed.
+Sends are optimistic: the client queues a pending message with a `clientId`;
+the server dedupes on `(author, clientId)` so retries are safe.
+
+## Commands
+
+```sh
+npm install
+npm run dev        # server :8787 (dev login on) + Vite :5173
+npm test           # vitest
+npm run typecheck
+```

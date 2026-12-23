@@ -1,0 +1,20 @@
+{
+  "name": "@kaisha/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "KAISHA_DEV_LOGIN=1 tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@kaisha/protocol": "*",
+    "hono": "^4.6.0",
+    "tsx": "^4.19.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.0"
+  }
+}

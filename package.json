@@ -1,0 +1,19 @@
+{
+  "name": "kaisha",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @kaisha/server\" \"npm run dev -w @kaisha/web\"",
+    "build": "npm run build -w @kaisha/web",
+    "start": "npm start -w @kaisha/server",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/client && tsc -p apps/server && tsc -p apps/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.1.2"
+  }
+}
