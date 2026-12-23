@@ -9,6 +9,8 @@ export type Route =
   | { page: "conversation"; conversationId: string }
   | { page: "customers"; companyId: string | null }
   | { page: "issues" }
+  | { page: "resources" }
+  | { page: "resource"; resourceId: string }
   | { page: "code" }
   | { page: "issue"; number: number; messageId: string | null }
   | { page: "signin"; token: string };
@@ -23,6 +25,7 @@ export function parseRoute(hash: string): Route {
   if (page === "support") return a ? { page: "conversation", conversationId: a } : { page: "support" };
   if (page === "customers") return { page: "customers", companyId: a || null };
   if (page === "issues") return { page: "issues" };
+  if (page === "resources") return a ? { page: "resource", resourceId: a } : { page: "resources" };
   if (page === "code") return { page: "code" };
   return { page: "home" };
 }
@@ -39,4 +42,6 @@ export const supportUrl = (conversationId: string): string => `${SUPPORT_URL}/${
 export const CUSTOMERS_URL = "#/customers";
 export const companyUrl = (companyId: string): string => `${CUSTOMERS_URL}/${companyId}`;
 export const ISSUES_URL = "#/issues";
+export const RESOURCES_URL = "#/resources";
+export const resourceUrl = (resourceId: string): string => `${RESOURCES_URL}/${resourceId}`;
 export const CODE_URL = "#/code";

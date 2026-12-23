@@ -31,9 +31,9 @@ describe("tokenize", () => {
   it("finds customers, with or without a name", () => {
     expect(tokenize("ask <person:p1> of <company:c1|Acme>, <b:x>")).toEqual([
       { kind: "text", text: "ask " },
-      { kind: "customer", text: "<person:p1>", customer: { kind: "person", id: "p1" } },
+      { kind: "ref", text: "<person:p1>", ref: { kind: "person", id: "p1" } },
       { kind: "text", text: " of " },
-      { kind: "customer", text: "<company:c1|Acme>", customer: { kind: "company", id: "c1" } },
+      { kind: "ref", text: "<company:c1|Acme>", ref: { kind: "company", id: "c1" } },
       { kind: "text", text: ", <b:x>" },
     ]);
     expect(kinds("`<company:c1>`")).toEqual(["code:<company:c1>"]);

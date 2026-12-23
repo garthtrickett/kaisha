@@ -14,6 +14,11 @@ for (const event of ["focus", "blur"]) window.addEventListener(event, updateFocu
 document.addEventListener("visibilitychange", updateFocus);
 updateFocus();
 
+// What was written while offline is only here until it's saved.
+window.addEventListener("beforeunload", (e) => {
+  if (Object.keys(client.getState().unsaved).length) e.preventDefault();
+});
+
 // A clicked notification asks the open window to go to its message.
 navigator.serviceWorker?.addEventListener("message", (e: MessageEvent<{ open?: unknown }>) => {
   if (typeof e.data?.open === "string") location.hash = e.data.open;

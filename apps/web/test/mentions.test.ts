@@ -1,7 +1,7 @@
 import { initialState, type State } from "@kaisha/client";
 import type { Company, Contact, Conversation, Issue, User } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
-import { completeMention, mentionBeingTyped, readable, suggestionsFor, toStored, toTyped } from "../src/mentions";
+import { completeMention, mentionBeingTyped, namesPattern, readable, suggestionsFor, toStored, toTyped } from "../src/mentions";
 
 const user = (name: string): User => ({ id: `u-${name}`, name, createdAt: 0, agentOf: null, removed: false });
 const company = (id: string, name: string): Company => ({ id, version: 1, name });
@@ -63,5 +63,21 @@ describe("text with customers in it", () => {
     for (const text of ["`@Acme North`", "```\n@Acme North\n```", "me@Acme North", "@Acme Northern", "Acme North"]) expect(toStored(s, text)).toBe(text);
     expect(toTyped(s, "<company:gone>")).toBe("<company:gone>");
     expect(readable(s, "<company:gone> called")).toBe("a customer called");
+  });
+});
+
+describe("resources", () => {
+  const plan = { id: "d1", version: 1, title: "Boat plan", body: "", creatorId: "u", editorId: "u", createdAt: 0, updatedAt: 0 };
+  const withPlan: State = { ...s, resources: keyed(plan) };
+  it("are suggested and kept by id like customers are", () => {
+    expect(suggestionsFor(withPlan, "boat")).toMatchObject([{ insert: "@Boat plan", detail: "Resource" }]);
+    expect(toStored(withPlan, "see @Boat plan.")).toBe("see <resource:d1>.");
+    expect(toTyped(withPlan, "see <resource:d1>.")).toBe("see @Boat plan.");
+    expect(readable(s, "see <resource:d1>")).toBe("see a deleted resource");
+  });
+
+  it("are found while writing, along with everyone and everything else", () => {
+    const found = "hi @bob, @Acme North has KAI-1, @Boat plan, not @ACME and me@bob.test".match(namesPattern(withPlan));
+    expect(found).toEqual(["@bob", "@Acme North", "KAI-1", "@Boat plan"]);
   });
 });

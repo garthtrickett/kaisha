@@ -8,25 +8,25 @@
  */
 import { z } from "zod";
 
-// --- Customers named in the team's text ---
+// --- What the team's text can name, besides people and issues ---
 
 /**
- * A company, someone there, or a request, as it's kept in text: `<company:id>`. It's shown by the
- * name it has now, and text can be seen by agents that may not know who the customers are. They
- * get, and may write, `<company:id|name>`, of which the name is dropped.
+ * A company, someone there, a request or a resource, as it's kept in text: `<company:id>`. It's
+ * shown by the name it has now, and text can be seen by agents that may not know who the
+ * customers are. They get, and may write, `<company:id|name>`, of which the name is dropped.
  */
-export type CustomerRef = Readonly<{ kind: "company" | "person" | "request"; id: string }>;
-export const CUSTOMER_REF = /<(?<customer>company|person|request):(?<customerId>[a-z0-9]+)(?:\|[^<>\n]*)?>/;
-const CUSTOMER_REFS = new RegExp(CUSTOMER_REF, "g");
+export type Ref = Readonly<{ kind: "company" | "person" | "request" | "resource"; id: string }>;
+export const REF = /<(?<refKind>company|person|request|resource):(?<refId>[a-z0-9]+)(?:\|[^<>\n]*)?>/;
+const REFS = new RegExp(REF, "g");
 
-export const refTo = ({ kind, id }: CustomerRef): string => `<${kind}:${id}>`;
+export const refTo = ({ kind, id }: Ref): string => `<${kind}:${id}>`;
 
-export const replaceCustomers = (text: string, write: (ref: CustomerRef) => string): string =>
-  text.replace(CUSTOMER_REFS, (_, kind: CustomerRef["kind"], id: string) => write({ kind, id }));
+export const replaceRefs = (text: string, write: (ref: Ref) => string): string =>
+  text.replace(REFS, (_, kind: Ref["kind"], id: string) => write({ kind, id }));
 
-export const namesCustomer = (text: string): boolean => CUSTOMER_REF.test(text);
+export const hasRefs = (text: string): boolean => REF.test(text);
 
-const withoutNames = (text: string): string => replaceCustomers(text, refTo);
+const withoutNames = (text: string): string => replaceRefs(text, refTo);
 
 export const User = z.object({
   id: z.string(),
@@ -320,6 +320,20 @@ export const Contact = z.object({
 });
 export type Contact = z.infer<typeof Contact>;
 
+/** A document in Markdown that the team keeps. */
+export const Resource = z.object({
+  id: z.string(),
+  version: z.number(),
+  title: z.string(),
+  body: z.string(),
+  creatorId: z.string(),
+  /** Who changed it last. */
+  editorId: z.string(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Resource = z.infer<typeof Resource>;
+
 export const ConversationStatus = z.enum(["open", "closed"]);
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 
@@ -448,6 +462,18 @@ export type NewIssue = z.input<typeof CreateIssueRequest>;
 export const UpdateIssueRequest = z.object(issueFields).partial();
 export type IssuePatch = z.infer<typeof UpdateIssueRequest>;
 
+const resourceFields = {
+  title: z.string().trim().min(1, "Give it a title").max(200).regex(/^[^\r\n]*$/, "Titles are one line"),
+  // Not trimmed: it's saved while someone is typing.
+  body: z.string().overwrite(withoutNames).max(200_000, "This is too long to save. Split it in two."),
+};
+export const CreateResourceRequest = z.object({ title: resourceFields.title, body: resourceFields.body.default("") });
+/** `basedOn` is the version whose body was changed. It's refused if someone has changed the body since. */
+export const UpdateResourceRequest = z.object({
+  title: resourceFields.title.optional(),
+  text: z.object({ body: resourceFields.body, basedOn: z.number() }).optional(),
+});
+
 /** Ignored if there has been newer activity than `at`, so nothing unseen gets marked. */
 export const UpdateInboxRequest = z.object({ state: InboxState, at: z.number() });
 
@@ -517,17 +543,19 @@ export const NewKeyResponse = z.object({ agent: Agent, key: z.string() });
 export const ChannelResponse = z.object({ channel: Channel });
 export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
+export const ResourceResponse = z.object({ resource: Resource });
 export const InboxItemResponse = z.object({ item: InboxItem });
 export const AlertsResponse = z.object({ alerts: z.array(z.string()) });
 export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
 export const SearchResponse = z.object({ messages: z.array(Message), mail: z.array(MailThread).default([]) });
 export type SearchResponse = z.infer<typeof SearchResponse>;
-/** Somewhere an issue or a customer is named: in a message, an issue's description or a note on a request. */
+/** Somewhere something is named: in a message, an issue's description, a note on a request or a resource. */
 export const NamedIn = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("message"), message: Message }),
   z.object({ kind: z.literal("issue"), issue: Issue }),
   z.object({ kind: z.literal("note"), note: SupportMessage }),
+  z.object({ kind: z.literal("resource"), resource: Resource }),
 ]);
 export type NamedIn = z.infer<typeof NamedIn>;
 export const MentionsResponse = z.object({ mentions: z.array(NamedIn) });
@@ -589,6 +617,7 @@ export const Snapshot = z.object({
   companies: z.array(Company).default([]),
   contacts: z.array(Contact).default([]),
   conversations: z.array(Conversation).default([]),
+  resources: z.array(Resource).default([]),
   code: z.array(CodeChange).default([]),
   repos: z.array(CodeRepo).default([]),
   /** The channels that ring this person's phone, or null if there's no phone to ring. */
@@ -623,6 +652,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("contact.saved"), contact: Contact }),
   z.object({ type: z.literal("conversation.saved"), conversation: Conversation }),
   z.object({ type: z.literal("support.message"), message: SupportMessage }),
+  z.object({ type: z.literal("resource.saved"), resource: Resource }),
+  z.object({ type: z.literal("resource.removed"), resourceId: z.string() }),
   z.object({ type: z.literal("code.saved"), change: CodeChange }),
   z.object({ type: z.literal("repo.saved"), repo: CodeRepo }),
   /** Every channel that rings their phone. Sent only to that person. */
@@ -678,29 +709,35 @@ export const issuesNamedIn = (text: string): readonly number[] =>
   [...text.matchAll(new RegExp(`\\b${ISSUE_PREFIX}-(\\d+)\\b`, "g"))].map((m) => Number(m[1]));
 
 type Found<T> = T | null | undefined;
-export type FindCustomer = Readonly<{
+export type FindNamed = Readonly<{
   company: (id: string) => Found<Company>;
   contact: (id: string) => Found<Contact>;
   conversation: (id: string) => Found<Conversation>;
+  resource: (id: string) => Found<Resource>;
 }>;
 
-/** "Acme", "Jo (Acme)" or what a request is about. Null if there's no such customer, or not for whoever asks. */
-export function customerName({ kind, id }: CustomerRef, find: FindCustomer): string | null {
+/** "Acme", "Jo (Acme)", what a request is about or a resource's title. Null if it isn't there, or not for whoever asks. */
+export function refName({ kind, id }: Ref, find: FindNamed): string | null {
   if (kind === "company") return find.company(id)?.name ?? null;
+  if (kind === "resource") return find.resource(id)?.title ?? null;
   if (kind === "request") return find.conversation(id)?.subject ?? null;
   const contact = find.contact(id);
   return contact ? `${contact.name} (${find.company(contact.companyId)?.name})` : null;
 }
 
-/** The text as an agent gets it: with the names of customers it may know about. */
-export function forAgent(s: Pick<Snapshot, "companies" | "contacts" | "conversations">, text: string): string {
-  const find: FindCustomer = {
+/** What to call something that has no name to show. */
+export const unnamed = ({ kind }: Ref): string => (kind === "resource" ? "a deleted resource" : "a customer");
+
+/** The text as an agent gets it: with the names of what it may know about. */
+export function forAgent(s: Pick<Snapshot, "companies" | "contacts" | "conversations" | "resources">, text: string): string {
+  const find: FindNamed = {
     company: (id) => s.companies.find((c) => c.id === id),
     contact: (id) => s.contacts.find((c) => c.id === id),
     conversation: (id) => s.conversations.find((c) => c.id === id),
+    resource: (id) => s.resources.find((r) => r.id === id),
   };
-  return replaceCustomers(text, (ref) => {
-    const name = customerName(ref, find)?.replace(/[<>|\s]+/g, " ");
+  return replaceRefs(text, (ref) => {
+    const name = refName(ref, find)?.replace(/[<>|\s]+/g, " ");
     return name ? `<${ref.kind}:${ref.id}|${name}>` : refTo(ref);
   });
 }

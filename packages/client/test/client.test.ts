@@ -1,10 +1,10 @@
-import type { Message, Snapshot } from "@kaisha/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import type { Message, Resource, Snapshot } from "@kaisha/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KaishaClient } from "../src/client";
 import { selectAlert, selectSupportMessages, selectTimeline } from "../src/model";
 
 const me = { id: "me", name: "me", createdAt: 0, agentOf: null, removed: false };
-const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], code: [], repos: [], alerts: null, seq: 0 };
+const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], resources: [], code: [], repos: [], alerts: null, seq: 0 };
 
 const msg = (id: string, over: Partial<Message> = {}): Message => ({
   id,
@@ -307,5 +307,95 @@ describe("KaishaClient", () => {
     // Switched on another device.
     FakeSocket.last!.onmessage!({ data: JSON.stringify({ type: "event", seq: 99, event: { type: "alerts.changed", channelIds: ["c2"] } }) });
     expect([selectAlert(c.getState(), "c1"), selectAlert(c.getState(), "c2")]).toEqual([false, true]);
+  });
+});
+
+describe("writing a resource", () => {
+  const plan: Resource = { id: "r1", version: 1, title: "Plan", body: "one", creatorId: "me", editorId: "me", createdAt: 0, updatedAt: 0 };
+  type Patch = { title?: string; text?: { body: string; basedOn: number } };
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** `answer` says how each save goes. */
+  async function writing(answer: (patch: Patch, n: number) => Response | Promise<Response>) {
+    const sent: Patch[] = [];
+    const c = client({
+      "GET /api/snapshot": () => json({ ...snapshot, resources: [plan] }),
+      "PATCH /api/resources/r1": (body) => answer(body as Patch, sent.push(body as Patch)),
+    });
+    await c.start();
+    FakeSocket.last!.onopen!();
+    await vi.advanceTimersByTimeAsync(0);
+    const event = (resource: Resource) => FakeSocket.last!.onmessage!({ data: JSON.stringify({ type: "event", seq: resource.version, event: { type: "resource.saved", resource } }) });
+    return { c, sent, event, unsaved: () => c.getState().unsaved.r1, pause: () => vi.advanceTimersByTimeAsync(900) };
+  }
+  const saved = (body: string, version: number) => json({ resource: { ...plan, body, version } });
+
+  it("saves once typing pauses", async () => {
+    const { c, sent, unsaved, pause } = await writing(({ text }) => saved(text!.body, 2));
+    for (const body of ["one t", "one tw", "one two"]) {
+      c.writeResource("r1", body);
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(sent).toEqual([]);
+    await pause();
+    expect(sent).toEqual([{ text: { body: "one two", basedOn: 1 } }]);
+    expect(unsaved()).toBeUndefined();
+    expect(c.getState().resources.r1!.body).toBe("one two");
+  });
+
+  it("saves what was typed during a save after it", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { c, sent, unsaved, pause } = await writing(async ({ text }, n) => {
+      if (n === 1) await gate;
+      return saved(text!.body, n + 1);
+    });
+    c.writeResource("r1", "two");
+    c.saveNow("r1");
+    await vi.advanceTimersByTimeAsync(0);
+    c.writeResource("r1", "two and more");
+    await pause();
+    expect(sent.length).toBe(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unsaved()!.body).toBe("two and more");
+    await pause();
+    expect(sent[1]).toEqual({ text: { body: "two and more", basedOn: 2 } });
+    expect(unsaved()).toBeUndefined();
+  });
+
+  it("keeps what was written when someone else was first, until the user decides", async () => {
+    const { c, sent, event, unsaved, pause } = await writing(({ text }) => (text!.basedOn < 2 ? json({ error: "bob changed this." }, 409) : saved(text!.body, 3)));
+    c.writeResource("r1", "mine");
+    event({ ...plan, version: 2, body: "bob's" });
+    await pause();
+    expect(unsaved()).toMatchObject({ body: "mine", state: "stuck", problem: "bob changed this." });
+    c.writeResource("r1", "mine!");
+    await pause();
+    expect(sent.length).toBe(1); // nothing is sent over it by itself
+    c.saveNow("r1");
+    await pause();
+    expect(sent[1]).toEqual({ text: { body: "mine!", basedOn: 2 } });
+    expect(c.getState().resources.r1!.body).toBe("mine!");
+  });
+
+  it("goes back to what's saved when dropped", async () => {
+    const { c, unsaved, pause } = await writing(() => json({ error: "No" }, 409));
+    c.writeResource("r1", "mine");
+    await pause();
+    c.discardUnsaved("r1");
+    expect(unsaved()).toBeUndefined();
+    expect(c.getState().resources.r1!.body).toBe("one");
+  });
+
+  it("tries again when the server is away", async () => {
+    const { c, sent, unsaved, pause } = await writing(({ text }, n) => (n === 1 ? json({ error: "Restarting" }, 502) : saved(text!.body, 2)));
+    c.writeResource("r1", "two");
+    await pause();
+    expect(unsaved()!.body).toBe("two");
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(sent.length).toBe(2);
+    expect(unsaved()).toBeUndefined();
   });
 });

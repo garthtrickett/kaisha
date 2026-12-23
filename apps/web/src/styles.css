@@ -287,10 +287,10 @@ dialog .mail-form { border: 0; padding: 0; }
 .card .issue-title { flex: 1 0 100%; order: -1; white-space: normal; overflow-wrap: anywhere; }
 .issue-body { flex: none; max-height: 50%; overflow-y: auto; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .issue-body h1 { font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
-.issue-body p { margin: 6px 0 0; }
+.issue-body > p { margin: 6px 0 0; }
 .editable { cursor: text; border-radius: 6px; padding: 4px 6px; margin: 0 -6px 4px; }
 .editable:hover { background: var(--bg-side); }
-.editable p { margin: 0; }
+.editable > p { margin: 0; }
 .mention-area .editing { width: calc(100% + 12px); margin: 0 -6px 4px; padding: 3px 5px; line-height: 1.45; }
 .editing.title { font-size: 20px; font-weight: 700; line-height: 1.3; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
@@ -326,6 +326,75 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
 .notice a { color: inherit; font-weight: 600; }
 
 /* Phones: one screen at a time */
+/* Markdown: as it reads, and while it's written */
+.markdown { line-height: 1.55; overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown blockquote, .markdown .table { margin: 0.7em 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 1.2em 0 0.4em; line-height: 1.3; font-size: 1em; }
+.markdown h1 { font-size: 1.5em; }
+.markdown h2 { font-size: 1.3em; }
+.markdown h3 { font-size: 1.12em; }
+.markdown ul, .markdown ol { padding-left: 1.6em; }
+.markdown li > ul, .markdown li > ol, .markdown li > p { margin: 0.15em 0; }
+.markdown li.task { list-style: none; margin-left: -1.6em; }
+.markdown li.task > ul, .markdown li.task > ol { margin-left: 1.6em; }
+.markdown input, .markdown-editor .cm-content input { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--button); cursor: pointer; }
+.markdown code, .markdown pre, .md-code, .md-table { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; }
+.markdown code, .markdown pre { background: var(--bg-side); border: 1px solid var(--border); border-radius: 4px; }
+.markdown code { padding: 1px 4px; }
+.markdown pre { padding: 8px 10px; overflow-x: auto; }
+.markdown pre code { padding: 0; border: 0; background: none; font-size: 1em; overflow-wrap: normal; }
+.markdown blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
+.markdown .table { overflow-x: auto; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { padding: 4px 10px; border: 1px solid var(--border); text-align: left; overflow-wrap: normal; }
+.markdown hr { border: 0; border-top: 1px solid var(--border); margin: 1.2em 0; }
+
+.markdown-editor .cm-editor { outline: none; }
+.markdown-editor .cm-scroller { font: inherit; line-height: 1.55; }
+.markdown-editor .cm-content { padding: 0; caret-color: currentColor; }
+.markdown-editor .cm-line { padding: 0; }
+.markdown-editor .cm-content input { margin-right: 2px; }
+.markdown-editor .cm-placeholder { color: var(--muted); }
+.markdown-editor.field { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 7px 10px; cursor: text; }
+.markdown-editor.field:focus-within { border-color: var(--accent); }
+.markdown-editor.field .cm-content { min-height: 9em; }
+.markdown-editor.field .cm-scroller { max-height: 45dvh; overflow-y: auto; }
+.markdown-editor.in-place { margin: 0 -6px 4px; padding: 3px 5px; }
+.markdown-editor.in-place .cm-content { min-height: 4em; }
+.markdown-editor .cm-panels { background: var(--bg-side); color: inherit; border-color: var(--border); }
+.md-dim { color: var(--muted); font-weight: 400; }
+.md-url { color: var(--muted); }
+.md-link { color: var(--accent); }
+.md-strong { font-weight: 700; }
+.md-em { font-style: italic; }
+.md-strike { text-decoration: line-through; }
+.md-done { text-decoration: line-through; color: var(--muted); }
+.markdown-editor .md-h1, .markdown-editor .md-h2, .markdown-editor .md-h3, .markdown-editor .md-h4, .markdown-editor .md-h5, .markdown-editor .md-h6 { font-weight: 700; }
+.markdown-editor .md-h1 { font-size: 1.5em; line-height: 1.3; }
+.markdown-editor .md-h2 { font-size: 1.3em; line-height: 1.35; }
+.markdown-editor .md-h3 { font-size: 1.12em; }
+.markdown-editor .md-item { padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); }
+.markdown-editor .md-quote { border-left: 3px solid var(--border); padding-left: 10px; }
+.markdown-editor .md-quote.md-item { padding-left: calc(10px + var(--hang)); }
+.markdown-editor .md-rule { border-bottom: 1px solid var(--border); }
+.markdown-editor .cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px #0003; padding: 4px;
+}
+.markdown-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: inherit; max-width: min(440px, 92vw); max-height: 40dvh; }
+.markdown-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 5px; }
+.markdown-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--bg-hover); color: inherit; }
+.markdown-editor .cm-completionLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.markdown-editor .cm-completionDetail { flex: none; margin: 0; font-style: normal; font-size: 12px; color: var(--muted); }
+
+/* Resources */
+.resource article { max-width: 760px; margin: 0 auto; padding: 18px 20px calc(40dvh + env(safe-area-inset-bottom)); font-size: 15px; }
+.resource article h1 { overflow-wrap: anywhere; }
+.resource .title h1, .resource .editing.title { font-size: 26px; line-height: 1.3; }
+.resource kbd { font: inherit; font-size: 11px; color: var(--muted); }
+.stuck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; padding: 8px 16px; background: var(--for-me); border-bottom: 1px solid var(--border); }
+
 @media (max-width: 700px) {
   .workspace, .workspace.with-thread { grid-template-columns: minmax(0, 1fr); }
   .workspace:not(.at-home) .sidebar, .workspace.at-home > .pane { display: none; }
@@ -335,6 +404,7 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
   .back { display: block; }
   /* iOS zooms into any field with smaller text. */
   input, textarea, select { font-size: 16px !important; }
-  .issue-row .chip { display: none; }
+  .issue-row .chip, .resource kbd { display: none; }
+  .markdown-editor { font-size: 16px; }
   .inbox-row button { padding: 9px 12px; }
 }

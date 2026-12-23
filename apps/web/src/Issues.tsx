@@ -7,10 +7,11 @@ import {
   type IssuePatch,
   type NewIssue,
 } from "@kaisha/protocol";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Body } from "./Body";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { IssueCode } from "./Code";
 import { Composer } from "./Composer";
+import { LazyEditor } from "./LazyEditor";
+import { Markdown } from "./Markdown";
 import { MentionArea } from "./MentionArea";
 import { MentionedIn } from "./MentionedIn";
 import { toStored, toTyped } from "./mentions";
@@ -41,7 +42,7 @@ const isTyping = (e: globalThis.KeyboardEvent) =>
   e.metaKey ||
   e.ctrlKey ||
   e.altKey ||
-  (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, dialog") !== null);
+  (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, dialog, [contenteditable=true]") !== null);
 
 /** Single-key shortcuts, ignored while typing. The handler returns true for keys it used. */
 export function useShortcut(handler: (key: string) => boolean): void {
@@ -246,19 +247,10 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
         {key(issue)}
       </header>
       <div className="issue-body">
-        <Editable key={`t${issue.id}`} client={client} label="Title" className="title" value={issue.title} required onSave={(title) => update({ title })}>
+        <Editable key={`t${issue.id}`} client={client} label="Title" className="title" value={issue.title} onSave={(title) => update({ title })}>
           <h1>{issue.title}</h1>
         </Editable>
-        <Editable
-          key={`d${issue.id}`}
-          client={client}
-          label="Description"
-          multiline
-          value={issue.description}
-          onSave={(description) => update({ description })}
-        >
-          {issue.description ? <Body client={client} text={issue.description} /> : <p className="muted">Add a description…</p>}
-        </Editable>
+        <Description key={`d${issue.id}`} client={client} value={issue.description} onSave={(description) => update({ description })} />
         <IssueFields client={client} value={issue} onChange={update} />
         <p className="muted small">
           Opened by {creator} on {new Date(issue.createdAt).toLocaleDateString()}
@@ -278,58 +270,93 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
   );
 }
 
-/** Text that turns into a field when clicked. Saves on Enter or when leaving it; Escape cancels. */
-function Editable(props: {
+/** Turns something shown into a field when it's clicked, but not when that was for a link, a checkbox or selecting text. */
+const editOnClick = (label: string, edit: () => void) => ({
+  role: "button",
+  tabIndex: 0,
+  "aria-label": `Edit ${label.toLowerCase()}`,
+  onClick: (e: MouseEvent) => {
+    if (!(e.target as HTMLElement).closest("a, input") && (getSelection()?.isCollapsed ?? true)) edit();
+  },
+  onKeyDown: (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || e.target !== e.currentTarget) return;
+    e.preventDefault();
+    edit();
+  },
+});
+
+/** A line of plain text. Saves on Enter or when leaving it; Escape cancels. */
+export function Editable(props: {
   client: KaishaClient;
   label: string;
   value: string;
-  multiline?: boolean;
-  required?: boolean;
   className?: string;
   onSave: (value: string) => void;
   children: ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const state = () => props.client.getState();
   if (draft === null) {
-    const edit = () => setDraft(props.multiline ? toTyped(state(), props.value) : props.value);
     return (
-      <div
-        className={`editable ${props.className ?? ""}`}
-        role="button"
-        tabIndex={0}
-        aria-label={`Edit ${props.label.toLowerCase()}`}
-        onClick={(e) => !(e.target as HTMLElement).closest("a") && edit()}
-        onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && (e.preventDefault(), edit())}
-      >
+      <div className={`editable ${props.className ?? ""}`} {...editOnClick(props.label, () => setDraft(props.value))}>
         {props.children}
       </div>
     );
   }
   const save = () => {
-    const value = (props.multiline ? toStored(state(), draft) : draft).trim();
-    if (value !== props.value && (value || !props.required)) props.onSave(value);
+    const value = draft.trim();
+    if (value && value !== props.value) props.onSave(value);
     setDraft(null);
   };
   return (
     <MentionArea
       client={props.client}
-      suggest={props.multiline ?? false} // titles are plain text
+      suggest={false} // nothing can be linked there
       list="below"
       autoFocus
+      onFocus={(e) => e.target.value === "Untitled" && e.target.select()}
       aria-label={props.label}
       className={`editing ${props.className ?? ""}`}
-      rows={props.multiline ? Math.min(16, draft.split("\n").length + 2) : 1}
+      rows={1}
       value={draft}
       onText={setDraft}
       onBlur={save}
       onKeyDown={(e) => {
         if (e.key === "Escape") setDraft(null);
-        if (e.key === "Enter" && !e.nativeEvent.isComposing && (!props.multiline || e.metaKey || e.ctrlKey)) {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
           e.preventDefault();
           save();
         }
       }}
+    />
+  );
+}
+
+/** Markdown that's written where it's read. Saves with Ctrl or ⌘ and Enter, or when leaving it; Escape cancels. */
+function Description({ client, value, onSave }: { client: KaishaClient; value: string; onSave: (value: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <div className="editable" {...editOnClick("Description", () => setDraft(toTyped(client.getState(), value)))}>
+        {value ? <Markdown client={client} text={value} onText={onSave} /> : <p className="muted">Add a description…</p>}
+      </div>
+    );
+  }
+  const save = () => {
+    const text = toStored(client.getState(), draft).trim();
+    if (text !== value) onSave(text);
+    setDraft(null);
+  };
+  return (
+    <LazyEditor
+      client={client}
+      label="Description"
+      className="field in-place"
+      autoFocus
+      value={draft}
+      onText={setDraft}
+      onDone={save}
+      onLeave={save}
+      onCancel={() => setDraft(null)}
     />
   );
 }
@@ -450,14 +477,14 @@ export function NewIssueDialog({
         onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void submit()}
       >
         <input autoFocus aria-label="Title" placeholder="Issue title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <MentionArea
+        <LazyEditor
           client={client}
-          list="below"
-          aria-label="Description"
+          label="Description"
           placeholder="Description"
-          rows={6}
+          className="field"
           value={description}
           onText={setDescription}
+          onDone={() => {}} // the form gets the key too, and creates the issue
         />
         <IssueFields client={client} value={fields} onChange={(patch) => setFields({ ...fields, ...patch })} />
         {error && <p className="error">{error}</p>}

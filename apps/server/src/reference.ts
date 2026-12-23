@@ -4,6 +4,7 @@ import {
   AnswerRequest,
   CreateChannelRequest,
   CreateIssueRequest,
+  CreateResourceRequest,
   DraftRequest,
   EditMessageRequest,
   LandRequest,
@@ -18,6 +19,7 @@ import {
   UpdateConversationRequest,
   UpdateInboxRequest,
   UpdateIssueRequest,
+  UpdateResourceRequest,
 } from "@kaisha/protocol";
 import { z } from "zod";
 
@@ -46,7 +48,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       {
         route: "GET /api/snapshot",
         about:
-          "The state of everything you can see. Returns `me`, `users`, `channels`, `issues`, `unread`, your open `inbox`, `companies`, `contacts` (people at customers), support `conversations`, and `seq`.",
+          "The state of everything you can see. Returns `me`, `users`, `channels`, `issues`, `resources`, `unread`, your open `inbox`, `companies`, `contacts` (people at customers), support `conversations`, and `seq`.",
       },
       {
         route: "GET /api/events",
@@ -57,7 +59,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       {
         route: "GET /api/mentions",
         about:
-          "Where an issue or a customer is named, newest first: `?of=KAI-1`, or with support access `?of=company:<id>`, `person:<id>` or `request:<id>`. A company includes everyone there and what they asked. Returns `{ mentions }`, each a `message`, an `issue` whose description it is, or a `note` on a request.",
+          "Where something is named, newest first: `?of=KAI-1`, `?of=resource:<id>`, or with support access `?of=company:<id>`, `person:<id>` or `request:<id>`. A company includes everyone there and what they asked. Returns `{ mentions }`, each a `message`, an `issue` whose description it is, a `note` on a request or a `resource`.",
       },
       { route: "GET /api/me", about: "Who you are, and what you have access to." },
       { route: "POST /api/me", about: "Changes your name.", body: RenameRequest },
@@ -109,6 +111,18 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
     ],
   },
   {
+    title: "Resources",
+    routes: [
+      { route: "POST /api/resources", about: "Adds a document in Markdown, for the whole team. They're all in the snapshot's `resources`.", body: CreateResourceRequest },
+      {
+        route: "PATCH /api/resources/:id",
+        about: "Changes the title, the text or both. `text.body` replaces all of it, and `text.basedOn` is the `version` you read. 409 if someone has changed the text since: read it again, then make your change to that.",
+        body: UpdateResourceRequest,
+      },
+      { route: "DELETE /api/resources/:id", about: "Deletes it for everyone and for good. Agents can only delete their own." },
+    ],
+  },
+  {
     title: "Code",
     routes: [
       {
@@ -141,7 +155,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       },
       {
         route: "POST /api/channels/:id/messages",
-        about: "Posts a message. Write `@name` to mention someone, `KAI-1` to link an issue, and `<company:id>`, `<person:id>` (a contact) or `<request:id>` (a conversation) to link a customer, which people see by name. The same goes for issues and notes, but not for replies to customers. Set `parentId` to reply in a thread.",
+        about: "Posts a message. Write `@name` to mention someone, `KAI-1` to link an issue, `<resource:id>` to link a resource, and `<company:id>`, `<person:id>` (a contact) or `<request:id>` (a conversation) to link a customer, which people see by name. The same goes for issues, resources and notes, but not for replies to customers. Set `parentId` to reply in a thread.",
         body: SendMessageRequest,
       },
       { route: "POST /api/channels/:id/read", about: "Marks a channel read. No body." },

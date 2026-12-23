@@ -1,11 +1,11 @@
 /** Pure text helpers: message markup and issue drafts. */
-import { CUSTOMER_REF, ISSUE_PREFIX, MENTION, type CustomerRef, type MailAddress, type MailMessage, type Message, type NewIssue } from "@kaisha/protocol";
+import { REF, ISSUE_PREFIX, MENTION, type Ref, type MailAddress, type MailMessage, type Message, type NewIssue } from "@kaisha/protocol";
 
 export type Token =
   | { kind: "text" | "code" | "block" | "link"; text: string }
   | { kind: "mention"; text: string; name: string }
   | { kind: "issue"; text: string; number: number }
-  | { kind: "customer"; text: string; customer: CustomerRef };
+  | { kind: "ref"; text: string; ref: Ref };
 
 const TOKENS = new RegExp(
   [
@@ -13,7 +13,7 @@ const TOKENS = new RegExp(
     "`(?<code>[^`\\n]+)`",
     "(?<link>https?://[^\\s<>\"]*[^\\s<>\".,;:!?)\\]'])",
     `\\b${ISSUE_PREFIX}-(?<issue>\\d+)\\b`,
-    CUSTOMER_REF.source,
+    REF.source,
     MENTION.source.replace("@(", "@(?<mention>"),
   ].join("|"),
   "gu",
@@ -30,8 +30,8 @@ export function tokenize(body: string): Token[] {
     else if (g.code !== undefined) tokens.push({ kind: "code", text: g.code });
     else if (g.link !== undefined) tokens.push({ kind: "link", text: g.link });
     else if (g.issue !== undefined) tokens.push({ kind: "issue", text: m[0], number: Number(g.issue) });
-    else if (g.customer !== undefined) {
-      tokens.push({ kind: "customer", text: m[0], customer: { kind: g.customer as CustomerRef["kind"], id: g.customerId! } });
+    else if (g.refKind !== undefined) {
+      tokens.push({ kind: "ref", text: m[0], ref: { kind: g.refKind as Ref["kind"], id: g.refId! } });
     } else tokens.push({ kind: "mention", text: m[0], name: g.mention! });
   }
   if (end < body.length) tokens.push({ kind: "text", text: body.slice(end) });

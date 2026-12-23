@@ -6,7 +6,7 @@ import {
   UpdateCompanyRequest,
   UpdateContactRequest,
   UpdateConversationRequest,
-  namesCustomer,
+  hasRefs,
   type Company,
   type Contact,
   type Conversation,
@@ -21,6 +21,7 @@ import { getFile, removeFromDisk, unattachable } from "../files";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import type { SendMail } from "../mail";
+import { withNames } from "../names";
 import type { Notify } from "../push";
 import type { Broadcaster, Recorded } from "../sync";
 import {
@@ -43,7 +44,6 @@ import {
   supportMessages,
   tellAbout,
   textOf,
-  withCustomerNames,
 } from "./store";
 
 export interface SupportDeps {
@@ -83,9 +83,9 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
     if (c.get("support") !== "answer") throw new HttpError(403, `You can only draft for customers. ${instead}`);
   }
 
-  /** They'd see an id, and it's for the team to know who else is a customer. */
+  /** They'd see an id, and what it names is for the team only. */
   function mustReadWell(reply: string): void {
-    if (namesCustomer(reply)) throw new HttpError(400, "The customer would see <company:…>, <person:…> or <request:…> as it is. Write what they should read instead.");
+    if (hasRefs(reply)) throw new HttpError(400, "The customer would see <company:…> and the like as it is. Write what they should read instead.");
   }
 
   return new Hono<AuthedEnv>()
@@ -181,7 +181,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support, fil
       announce(recorded);
       if (isNote) {
         const tag = conversation.id;
-        notify(others, { title, body: previewOf(withCustomerNames(db, textOf(message))), url: `/#/support/${conversation.id}`, tag });
+        notify(others, { title, body: previewOf(withNames(db, textOf(message))), url: `/#/support/${conversation.id}`, tag });
       } else if (contact.canSignIn) {
         sendMail({
           to: contact.email,

@@ -16,7 +16,7 @@ export function useSelector<T>(client: KaishaClient, selector: (s: State) => T):
     cache.current = { state, selector, value: stable };
     return stable;
   };
-  return useSyncExternalStore(client.subscribe, getSnapshot);
+  return useSyncExternalStore(client.subscribe, getSnapshot, getSnapshot);
 }
 
 function shallowEqual(a: unknown, b: unknown): boolean {

@@ -1,15 +1,15 @@
-import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, selectTeam, type KaishaClient } from "@kaisha/client";
+import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, selectResources, selectTeam, type KaishaClient } from "@kaisha/client";
 import { ISSUE_PREFIX, wordsOf, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
 import { readable } from "./mentions";
-import { companyUrl, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
+import { companyUrl, channelUrl, issueUrl, mailUrl, resourceUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 type Result = { key: string; label: string; detail: string; go: () => void };
 
 const NOTHING: SearchResponse = { messages: [], mail: [] };
 
-/** Jump to any channel, person, customer, issue, message or email. */
+/** Jump to any channel, person, customer, issue, resource, message or email. */
 export function SearchDialog({ client, onClose }: { client: KaishaClient; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
@@ -17,6 +17,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
   const [picked, setPicked] = useState(0);
   const channels = useSelector(client, selectChannels);
   const issues = useSelector(client, selectIssues);
+  const resources = useSelector(client, selectResources);
   const users = useSelector(client, (s) => s.users);
   const team = useSelector(client, selectTeam);
   const contacts = useSelector(client, (s) => s.contacts);
@@ -69,6 +70,12 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       label: i.title,
       detail: `${ISSUE_PREFIX}-${i.number}`,
       go: goto(issueUrl(i.number)),
+    })),
+    ...(q ? resources.filter((r) => has(`${r.title}\n${readable(client.getState(), r.body)}`)).sort((a, b) => Number(has(b.title)) - Number(has(a.title))).slice(0, 5) : []).map((r) => ({
+      key: r.id,
+      label: r.title,
+      detail: "Resource",
+      go: goto(resourceUrl(r.id)),
     })),
     ...(q ? Object.values(contacts).filter((c) => has(`${contactTitle(client.getState(), c.id)} ${c.email}`)).slice(0, 5) : []).map((c) => ({
       key: c.id,
