@@ -4,19 +4,22 @@ import {
   selectInboxUnread,
   selectIssue,
   selectOpenThreadParent,
+  selectWaiting,
   type KaishaClient,
 } from "@kaisha/client";
 import type { Message, NewIssue } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { issueFromMessage } from "./format";
+import { CustomersPage } from "./Customers";
 import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
 import { MailPage, MailThreadPage, NewMailDialog } from "./Mail";
-import { INBOX_URL, ISSUES_URL, MAIL_URL, channelUrl, parseRoute, type Route } from "./route";
+import { CUSTOMERS_URL, INBOX_URL, ISSUES_URL, MAIL_URL, SUPPORT_URL, channelUrl, parseRoute, type Route } from "./route";
 import { SearchDialog } from "./Search";
 import { SettingsDialog } from "./Settings";
 import { ConfirmSignIn, SignIn } from "./SignIn";
+import { ConversationPage, SupportPage } from "./Support";
 import { useHash } from "./useHash";
 import { useSelector } from "./useSelector";
 
@@ -48,6 +51,8 @@ function useRoute(client: KaishaClient, route: Route): void {
   });
   const mailId = route.page === "mail-thread" ? route.threadId : null;
   useEffect(() => client.openMail(mailId), [client, mailId]);
+  const conversationId = route.page === "conversation" ? route.conversationId : null;
+  useEffect(() => client.openConversation(conversationId), [client, conversationId]);
   const messageId = "messageId" in route ? route.messageId : null;
 
   useEffect(() => {
@@ -105,6 +110,12 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
         <MailPage client={client} onNew={() => setNewMail(true)} />
       ) : route.page === "mail-thread" ? (
         <MailThreadPage key={route.threadId} client={client} threadId={route.threadId} />
+      ) : route.page === "support" ? (
+        <SupportPage client={client} />
+      ) : route.page === "conversation" ? (
+        <ConversationPage key={route.conversationId} client={client} id={route.conversationId} onMakeIssue={setDraft} />
+      ) : route.page === "customers" ? (
+        <CustomersPage client={client} />
       ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
       ) : route.page === "issue" ? (
@@ -157,6 +168,7 @@ function Sidebar({
   const issueMentions = useSelector(client, (s) =>
     Object.values(s.issues).reduce((n, i) => n + (s.unread[i.channelId]?.mentions ?? 0), 0),
   );
+  const waiting = useSelector(client, selectWaiting);
   const status = useSelector(client, (s) => s.status);
   const me = useSelector(client, (s) => s.me);
 
@@ -183,6 +195,12 @@ function Sidebar({
         )}
         <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
           Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
+        </a>
+        <a href={SUPPORT_URL} className={`channel ${route.page === "support" || route.page === "conversation" ? "active" : ""}`}>
+          Support {waiting > 0 && <span className="badge">{waiting}</span>}
+        </a>
+        <a href={CUSTOMERS_URL} className={`channel ${route.page === "customers" ? "active" : ""}`}>
+          Customers
         </a>
         <div className="section">
           <span>Channels</span>

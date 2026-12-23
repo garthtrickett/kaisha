@@ -11,8 +11,8 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, chat, email, issues, inbox, push, sync
-apps/web            React UI that renders from the client's state
+apps/server         vertical slices: auth, chat, email, issues, inbox, support, push, sync
+apps/web            React UI that renders from the client's state, and the customers' support page
 ```
 
 SQLite is a deliberate choice for the dogfood phase. Postgres is the planned
@@ -90,6 +90,21 @@ ever changed in Gmail, and nothing is deleted. Changes made here are saved as
 - **A send never repeats.** `mail_sends` claims the `clientId` first. If the
   outcome is unknown the user is told, not retried.
 - Never run tests or a dev server against a real mailbox.
+
+## Customers and support
+
+Companies, their people (`contacts`) and their requests (`conversations`) live in
+`apps/server/src/support`: `team.ts` is our side, `portal.ts` the customer's.
+
+- **A contact is never a user.** Customers have their own tables, cookie
+  (`kaisha_support`) and routes (`/api/support/*`), and no WebSocket. Never let
+  that session reach anything else; `support.test.ts` tries every team route.
+- **Notes stay inside.** Nothing about a note may show in a `Conversation` or
+  anything else `portal.ts` returns.
+- The support page (`apps/web/support`, `src/support`) is a separate build entry
+  that talks through its own small `api.ts` and checks for answers every few
+  seconds. It must not import the team's app or client.
+- Only answers, sign-in links and invites someone asked for are emailed.
 
 ## Commands
 

@@ -1,0 +1,165 @@
+/** Support slice, the team's side: customers, and answering them. */
+import {
+  AddCustomerRequest,
+  AnswerRequest,
+  UpdateCompanyRequest,
+  UpdateContactRequest,
+  UpdateConversationRequest,
+  type Company,
+  type Contact,
+  type Conversation,
+  type SupportConfig,
+} from "@kaisha/protocol";
+import { Hono } from "hono";
+import { listUsers, type AuthedEnv } from "../auth";
+import { transaction, type Db } from "../db";
+import { HttpError, parseBody } from "../http";
+import { newId } from "../id";
+import type { SendMail } from "../mail";
+import type { Notify } from "../push";
+import type { Broadcaster, Recorded } from "../sync";
+import {
+  addSupportMessage,
+  companyByName,
+  contactByEmail,
+  endContactAccess,
+  finishFor,
+  getCompany,
+  getContact,
+  getConversation,
+  previewOf,
+  saveCompany,
+  saveContact,
+  saveConversation,
+  supportMessageByClientId,
+  supportMessages,
+} from "./store";
+
+export interface SupportDeps {
+  db: Db;
+  live: Broadcaster;
+  notify: Notify;
+  sendMail: SendMail;
+  appUrl: string;
+  support: SupportConfig;
+}
+
+export const portalUrl = (appUrl: string, path = ""): string => `${appUrl}/support/${path}`;
+
+export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: SupportDeps) {
+  const announce = (recorded: readonly Recorded[]) => recorded.forEach((r) => live.broadcast(r));
+
+  function need<T>(found: T | null, what: string): T {
+    if (!found) throw new HttpError(404, `${what} not found`);
+    return found;
+  }
+
+  function checkEmailFree(email: string, contactId: string | null): void {
+    const holder = contactByEmail(db, email);
+    if (holder && holder.id !== contactId) throw new HttpError(409, `${holder.name} already has that email address`);
+  }
+
+  return new Hono<AuthedEnv>()
+    .post("/", async (c) => {
+      const req = await parseBody(c, AddCustomerRequest);
+      checkEmailFree(req.email, null);
+      const known = companyByName(db, req.company);
+      const company: Company = known ?? { id: newId(), version: 1, name: req.company };
+      const { name, email } = req;
+      const contact: Contact = { id: newId(), version: 1, companyId: company.id, name, email, canSignIn: true };
+      announce(transaction(db, () => [...(known ? [] : [saveCompany(db, company)]), saveContact(db, contact)]));
+      return c.json({ company, contact }, 201);
+    })
+
+    .patch("/companies/:id", async (c) => {
+      const { name } = await parseBody(c, UpdateCompanyRequest);
+      const before = need(getCompany(db, c.req.param("id")), "Company");
+      const holder = companyByName(db, name);
+      if (holder && holder.id !== before.id) throw new HttpError(409, `There's already a company called ${holder.name}`);
+      const company: Company = { ...before, name, version: before.version + 1 };
+      announce([transaction(db, () => saveCompany(db, company))]);
+      return c.json({ company });
+    })
+
+    .patch("/contacts/:id", async (c) => {
+      const patch = await parseBody(c, UpdateContactRequest);
+      const before = need(getContact(db, c.req.param("id")), "Person");
+      const contact: Contact = { ...before, ...patch, version: before.version + 1 };
+      checkEmailFree(contact.email, contact.id);
+      const recorded = transaction(db, () => {
+        // Whoever has the old address must not stay signed in.
+        if (contact.email !== before.email || !contact.canSignIn) endContactAccess(db, contact.id);
+        return saveContact(db, contact);
+      });
+      announce([recorded]);
+      return c.json({ contact });
+    })
+
+    .post("/contacts/:id/invite", async (c) => {
+      const contact = need(getContact(db, c.req.param("id")), "Person");
+      if (!contact.canSignIn) throw new HttpError(400, `${contact.name} can't sign in. Turn that on first.`);
+      await sendMail({
+        to: contact.email,
+        fromName: support.name,
+        subject: `Getting help from ${support.name}`,
+        text: `Hi ${contact.name},\n\nYou can ask us for help, and follow what you've asked, here:\n\n${portalUrl(appUrl)}\n\nSign in with this email address (${contact.email}). There's no password: we'll email you a link.`,
+      }).catch((err: unknown) => {
+        console.error("Could not send invite:", err);
+        throw new HttpError(502, "The email couldn't be sent. Try again in a minute.");
+      });
+      return c.json({ ok: true });
+    })
+
+    .get("/conversations/:id/messages", (c) => {
+      const { id } = need(getConversation(db, c.req.param("id")), "Conversation");
+      return c.json({ messages: supportMessages(db, id) });
+    })
+
+    .post("/conversations/:id/messages", async (c) => {
+      const req = await parseBody(c, AnswerRequest);
+      const me = c.get("user");
+      // Retried sends return the original instead of answering, and emailing, twice.
+      const existing = supportMessageByClientId(db, me.id, req.clientId);
+      if (existing) return c.json({ message: existing });
+
+      const conversation = need(getConversation(db, c.req.param("id")), "Conversation");
+      const contact = getContact(db, conversation.contactId)!;
+      const isNote = req.kind === "note";
+      const title = `${me.name} left a note on ${contact.name}'s request`;
+      const others = isNote ? listUsers(db).map((u) => u.id).filter((id) => id !== me.id) : [];
+      const { message, recorded } = transaction(db, () => {
+        const added = addSupportMessage(db, conversation, { ...req, authorId: me.id }, { userIds: others, title });
+        // Whoever answers has dealt with it. The customer writing back brings it up again.
+        const finished = isNote ? [] : finishFor(db, [me.id], conversation.id);
+        return { message: added.message, recorded: [...added.recorded, ...finished] };
+      });
+      announce(recorded);
+      if (isNote) {
+        const tag = conversation.id;
+        notify(others, { title, body: previewOf(req.body), url: `/#/support/${conversation.id}`, tag });
+      } else if (contact.canSignIn) {
+        sendMail({
+          to: contact.email,
+          fromName: support.name,
+          subject: `Re: ${conversation.subject}`,
+          text: `${me.name} replied:\n\n${req.body}\n\n--\nAnswer or see the whole conversation:\n${portalUrl(appUrl, `#/r/${conversation.id}`)}`,
+        }).catch((err: unknown) => console.error("Could not email a support reply:", err));
+      }
+      return c.json({ message }, 201);
+    })
+
+    .patch("/conversations/:id", async (c) => {
+      const { status } = await parseBody(c, UpdateConversationRequest);
+      const before = need(getConversation(db, c.req.param("id")), "Conversation");
+      if (before.status === status) return c.json({ conversation: before });
+      const conversation: Conversation = { ...before, status, version: before.version + 1 };
+      announce(
+        transaction(db, () => [
+          saveConversation(db, conversation),
+          // A closed request needs nobody.
+          ...(status === "closed" ? finishFor(db, listUsers(db).map((u) => u.id), conversation.id) : []),
+        ]),
+      );
+      return c.json({ conversation });
+    });
+}

@@ -1,10 +1,10 @@
 import type { Message, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import { KaishaClient } from "../src/client";
-import { selectTimeline } from "../src/model";
+import { selectSupportMessages, selectTimeline } from "../src/model";
 
 const me = { id: "me", name: "me", createdAt: 0 };
-const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, seq: 0 };
+const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], seq: 0 };
 
 const msg = (id: string, over: Partial<Message> = {}): Message => ({
   id,
@@ -236,5 +236,46 @@ describe("KaishaClient", () => {
     });
     await online(c);
     await expect(c.createChannel("x")).rejects.toThrow(/unexpected/);
+  });
+
+  it("keeps support messages that arrive while the conversation is loading", async () => {
+    const conversation = { id: "s1", version: 1, contactId: "p", subject: "Help", status: "open", preview: "", at: 0, waiting: true, createdAt: 0 };
+    const line = (id: string) => ({ id, conversationId: "s1", kind: "customer", authorId: "p", clientId: id, body: id, createdAt: 0 });
+    let respond = (_: Response) => {};
+    const c = client({
+      "GET /api/snapshot": () => json({ ...snapshot, conversations: [conversation] }),
+      "GET /api/customers/conversations/s1/messages": () => new Promise<Response>((r) => (respond = r)),
+    });
+    await online(c);
+    c.openConversation("s1");
+    FakeSocket.last!.onmessage!({ data: JSON.stringify({ type: "event", seq: 1, event: { type: "support.message", message: line("m2") } }) });
+    respond(json({ messages: [line("m1")] }));
+    await tick();
+    expect(selectSupportMessages(c.getState(), "s1").map((m) => m.body)).toEqual(["m1", "m2"]);
+  });
+
+  it("shows an answer at once, and offers it again if the server fails", async () => {
+    let status = 500;
+    const sent: unknown[] = [];
+    const c = client({
+      "GET /api/snapshot": () => json(snapshot),
+      "POST /api/customers/conversations/s1/messages": (body) => {
+        sent.push(body);
+        const message = { ...(body as object), id: "m1", conversationId: "s1", authorId: me.id, createdAt: 0 };
+        return status === 200 ? json({ message }) : json({ error: "Oops" }, status);
+      },
+    });
+    await online(c);
+    c.answer("s1", "reply", " Hi ");
+    expect(selectSupportMessages(c.getState(), "s1")).toMatchObject([{ kind: "reply", body: "Hi", state: "sending" }]);
+    await tick();
+    const [failed] = selectSupportMessages(c.getState(), "s1");
+    expect(failed).toMatchObject({ body: "Hi", state: "failed", error: "Oops" });
+    status = 200;
+    c.retrySend(failed!.clientId);
+    await tick();
+    expect(sent[1]).toEqual(sent[0]);
+    expect(selectSupportMessages(c.getState(), "s1")).toMatchObject([{ id: "m1", body: "Hi" }]);
+    expect(c.getState().outbox).toEqual([]);
   });
 });

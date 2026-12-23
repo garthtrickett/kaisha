@@ -1,6 +1,6 @@
 # Kaisha
 
-An all-in-one app for running a company: chat, issues and (soon) email in one place.
+An all-in-one app for running a company: chat, issues, email and customer support in one place.
 
 Early days. We're building it for our own team first.
 
@@ -9,6 +9,7 @@ Early days. We're building it for our own team first.
 - Inbox: one list of the messages, mentions, replies and issues that need you
 - Chat: channels, direct messages, threads, mentions, reactions, files, search and phone notifications
 - Email: read, search, answer and send from a connected Gmail account, with new mail from people in the inbox
+- Support: customers ask for help on their own page, and the whole team sees and answers it
 - Issues: list and board, comments, labels, and turning a message into an issue
 - Works through dropped connections, and on phones as a home-screen app
 
@@ -48,6 +49,8 @@ Back up the database and the uploads folder together.
 | `KAISHA_SMTP_URL` | Mail server for sign-in links. Without it, links are printed to the console. |
 | `KAISHA_MAIL_FROM` | Sender of those emails. |
 | `KAISHA_MAILBOXES` | Gmail accounts to connect, as `address:app-password`, separated by commas. Each belongs to the person who signs in with that address. |
+| `KAISHA_SUPPORT_NAME` | What customers see on the support page and its emails, e.g. `Acme support`. |
+| `KAISHA_SUPPORT_HINT` | A line shown where customers write, e.g. what not to send. |
 | `KAISHA_DB` | Database file. Defaults to `data/kaisha.db`. |
 | `KAISHA_FILES` | Folder for uploads. Defaults to `files` next to the database. |
 | `PORT`, `HOST` | Where the server listens. Defaults to `127.0.0.1:8787`. |

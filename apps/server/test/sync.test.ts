@@ -55,7 +55,8 @@ describe("live sync over WebSocket", () => {
       devLogin: true,
       appUrl: "http://kaisha.test",
       allowedEmails: [],
-      sendMail: async () => {},
+      support: { name: "Support", hint: "" },
+    sendMail: async () => {},
       filesDir: tempDir(),
     });
     server = started.server;

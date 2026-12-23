@@ -1,3 +1,7 @@
+// The customers' support page is on this origin too, but notifications are only for the team's app.
+const appWindows = async () =>
+  (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((w) => new URL(w.url).pathname === "/");
+
 // Shows push notifications. Deliberately caches nothing, so deploys take effect at once.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -6,7 +10,7 @@ self.addEventListener("push", (e) => {
   const n = e.data.json();
   e.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const windows = await appWindows();
       const sub = await self.registration.pushManager.getSubscription();
       // Someone looking at the app already sees the message. Apple cancels
       // subscriptions that skip notifications, so always show them there.
@@ -28,7 +32,7 @@ self.addEventListener("notificationclick", (e) => {
   const url = new URL(e.notification.data.url, self.location.origin).href;
   e.waitUntil(
     (async () => {
-      const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const [open] = await appWindows();
       if (!open) return self.clients.openWindow(url);
       await open.focus();
       open.postMessage({ open: new URL(url).hash });

@@ -67,7 +67,7 @@ export function nameFromEmail(email: string, taken: readonly string[]): string {
 type UserRow = { id: string; name: string; created_at: number };
 const toUser = (r: UserRow): User => ({ id: r.id, name: r.name, createdAt: r.created_at });
 
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export function emailOf(db: Db, userId: string): string | null {
   const row = db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string | null } | undefined;

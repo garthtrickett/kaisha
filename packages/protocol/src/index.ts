@@ -134,7 +134,18 @@ export const EmailInboxItem = z.object({
 });
 export type EmailInboxItem = z.infer<typeof EmailInboxItem>;
 
-export const InboxItem = z.union([TeamInboxItem, EmailInboxItem]);
+export const SupportInboxItem = z.object({
+  ...inboxItem,
+  cause: z.object({
+    kind: z.literal("support"),
+    conversationId: z.string(),
+    title: z.string(),
+    preview: z.string(),
+  }),
+});
+export type SupportInboxItem = z.infer<typeof SupportInboxItem>;
+
+export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem]);
 export type InboxItem = z.infer<typeof InboxItem>;
 
 export const MailAddress = z.object({ name: z.string(), address: z.string() });
@@ -171,6 +182,52 @@ export const MailThread = z.object({
   unread: z.boolean(),
 });
 export type MailThread = z.infer<typeof MailThread>;
+
+export const Company = z.object({ id: z.string(), version: z.number(), name: z.string() });
+export type Company = z.infer<typeof Company>;
+
+/** Someone at a customer. Never a `User`: they can only reach the support page. */
+export const Contact = z.object({
+  id: z.string(),
+  version: z.number(),
+  companyId: z.string(),
+  name: z.string(),
+  email: z.string(),
+  canSignIn: z.boolean(),
+});
+export type Contact = z.infer<typeof Contact>;
+
+export const ConversationStatus = z.enum(["open", "closed"]);
+export type ConversationStatus = z.infer<typeof ConversationStatus>;
+
+/** A customer's support request. Internal notes never show in any of these fields. */
+export const Conversation = z.object({
+  id: z.string(),
+  version: z.number(),
+  contactId: z.string(),
+  subject: z.string(),
+  status: ConversationStatus,
+  /** The latest message, and when it was written. */
+  preview: z.string(),
+  at: z.number(),
+  /** The customer wrote last. */
+  waiting: z.boolean(),
+  createdAt: z.number(),
+});
+export type Conversation = z.infer<typeof Conversation>;
+
+export const SupportMessage = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  /** From the customer, an answer to them, or a note only the team sees. */
+  kind: z.enum(["customer", "reply", "note"]),
+  /** A contact's id if it's from the customer, otherwise a user's. */
+  authorId: z.string(),
+  clientId: z.string(),
+  body: z.string(),
+  createdAt: z.number(),
+});
+export type SupportMessage = z.infer<typeof SupportMessage>;
 
 export const ChannelName = z
   .string()
@@ -262,6 +319,27 @@ export const SendMailRequest = z.object({
 });
 export type OutgoingMail = z.input<typeof SendMailRequest>;
 
+const PersonName = z.string().trim().min(1, "Enter a name").max(80).regex(/^[^\r\n]*$/, "Names are one line");
+
+/** Adds someone to the company with that name, which is created if it's new. */
+export const AddCustomerRequest = z.object({ company: PersonName, name: PersonName, email: EmailAddress });
+export type NewCustomer = z.input<typeof AddCustomerRequest>;
+
+export const UpdateCompanyRequest = z.object({ name: PersonName });
+
+export const UpdateContactRequest = z.object({ name: PersonName, email: EmailAddress, canSignIn: z.boolean() }).partial();
+export type ContactPatch = z.input<typeof UpdateContactRequest>;
+
+export const UpdateConversationRequest = z.object({ status: ConversationStatus });
+
+const supportText = {
+  clientId: z.string().min(1).max(64),
+  body: z.string().trim().min(1, "Write something first").max(MAX_MESSAGE_LENGTH),
+};
+/** From a customer: a new request, or more on one they have. */
+export const CustomerMessageRequest = z.object(supportText);
+export const AnswerRequest = z.object({ ...supportText, kind: z.enum(["reply", "note"]) });
+
 /** A browser's PushSubscription, as JSON. */
 export const PushSubscriptionRequest = z.object({
   endpoint: z.url({ protocol: /^https$/ }).max(2000),
@@ -283,6 +361,33 @@ export type SearchResponse = z.infer<typeof SearchResponse>;
 export const MailThreadsResponse = z.object({ threads: z.array(MailThread), hasMore: z.boolean() });
 export type MailThreadsResponse = z.infer<typeof MailThreadsResponse>;
 export const MailThreadResponse = z.object({ messages: z.array(MailMessage) });
+export const CustomerResponse = z.object({ company: Company, contact: Contact });
+export const CompanyResponse = z.object({ company: Company });
+export const ContactResponse = z.object({ contact: Contact });
+export const ConversationResponse = z.object({ conversation: Conversation });
+export const SupportMessageResponse = z.object({ message: SupportMessage });
+export const SupportMessagesResponse = z.object({ messages: z.array(SupportMessage) });
+
+// What the support page gets: only the customer's own requests, and nothing internal.
+
+export const SupportConfig = z.object({
+  name: z.string(),
+  /** Shown where customers write, e.g. what not to send. */
+  hint: z.string(),
+});
+export type SupportConfig = z.infer<typeof SupportConfig>;
+export const SupportRequest = Conversation.pick({ id: true, subject: true, status: true, preview: true, at: true, waiting: true });
+export type SupportRequest = z.infer<typeof SupportRequest>;
+export const SupportHome = z.object({ name: z.string(), requests: z.array(SupportRequest) });
+export type SupportHome = z.infer<typeof SupportHome>;
+export const SupportThread = z.object({
+  request: SupportRequest,
+  messages: z.array(
+    z.object({ id: z.string(), mine: z.boolean(), author: z.string(), clientId: z.string(), body: z.string(), createdAt: z.number() }),
+  ),
+});
+export type SupportThread = z.infer<typeof SupportThread>;
+
 export const AuthConfig = z.object({ devLogin: z.boolean() });
 export type AuthConfig = z.infer<typeof AuthConfig>;
 
@@ -299,6 +404,9 @@ export const Snapshot = z.object({
     .default({ items: [], messages: [] }),
   /** The user's connected email address. */
   mailbox: z.string().nullable().default(null),
+  companies: z.array(Company).default([]),
+  contacts: z.array(Contact).default([]),
+  conversations: z.array(Conversation).default([]),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -325,6 +433,10 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("inbox.updated"), item: InboxItem }),
   /** Email arrived or changed. Sent only to the mailbox's owner, who reloads what they have open. */
   z.object({ type: z.literal("mail.changed"), threadIds: z.array(z.string()) }),
+  z.object({ type: z.literal("company.saved"), company: Company }),
+  z.object({ type: z.literal("contact.saved"), contact: Contact }),
+  z.object({ type: z.literal("conversation.saved"), conversation: Conversation }),
+  z.object({ type: z.literal("support.message"), message: SupportMessage }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 
@@ -336,6 +448,8 @@ export const SyncFrame = z.discriminatedUnion("type", [
 export type SyncFrame = z.infer<typeof SyncFrame>;
 
 export const SESSION_COOKIE = "kaisha_session";
+/** A customer's session. Only the support page's routes ever read it. */
+export const SUPPORT_COOKIE = "kaisha_support";
 
 // --- Mentions ---
 

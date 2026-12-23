@@ -211,6 +211,56 @@ const MIGRATIONS: readonly string[] = [
   -- Until now, reading here was never passed on.
   UPDATE mail_messages SET unsaved_seen = 1 WHERE seen = 1 AND outgoing = 0;
   `,
+  `
+  CREATE TABLE companies (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+  );
+  -- People at customers. Kept apart from users, so nothing for the team ever applies to them.
+  CREATE TABLE contacts (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    can_sign_in INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE contact_links (
+    token_hash TEXT PRIMARY KEY,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE contact_sessions (
+    token_hash TEXT PRIMARY KEY,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    contact_id TEXT NOT NULL REFERENCES contacts(id),
+    subject TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    preview TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    waiting INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX conversations_contact ON conversations(contact_id, at);
+  CREATE TABLE support_messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('customer', 'reply', 'note')),
+    -- A contact for 'customer', otherwise a user.
+    author_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (author_id, client_id)
+  );
+  CREATE INDEX support_messages_conversation ON support_messages(conversation_id, id);
+  `,
 ];
 
 export function openDb(path: string): Db {

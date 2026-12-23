@@ -6,6 +6,10 @@
 import type {
   Attachment,
   Channel,
+  Company,
+  Contact,
+  Conversation,
+  ConversationStatus,
   InboxItem,
   InboxState,
   Issue,
@@ -15,25 +19,29 @@ import type {
   MessagePage,
   ServerEvent,
   Snapshot,
+  SupportMessage,
   Unread,
   User,
 } from "@kaisha/protocol";
 
 export type Status = "loading" | "signed-out" | "connecting" | "online" | "offline";
 
-/** A message the user sent that the server hasn't confirmed yet. */
-export type PendingMessage = Readonly<{
+type Pending = Readonly<{
   clientId: string;
-  channelId: string;
-  parentId: string | null;
   authorId: string;
   body: string;
-  attachments: readonly Attachment[];
   createdAt: number;
   /** queued: waiting to be sent; sending: request in flight; failed: needs the user. */
   state: "queued" | "sending" | "failed";
   error: string | null;
 }>;
+
+/** A message the user sent that the server hasn't confirmed yet. */
+export type PendingMessage = Pending &
+  Readonly<{ channelId: string; parentId: string | null; attachments: readonly Attachment[] }>;
+
+/** The same for an answer to a customer, or a note about them. */
+export type PendingAnswer = Pending & Readonly<{ conversationId: string; kind: "reply" | "note" }>;
 
 /** A change to something that already exists, shown before the server confirms it. */
 export type Change =
@@ -41,6 +49,7 @@ export type Change =
   | Readonly<{ kind: "delete-message"; messageId: string }>
   | Readonly<{ kind: "react"; messageId: string; emoji: string; on: boolean }>
   | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>
+  | Readonly<{ kind: "update-conversation"; conversationId: string; status: ConversationStatus }>
   /** `at` is the activity the user had seen; anything newer cancels the change. */
   | Readonly<{ kind: "update-inbox"; itemId: string; at: number; state: InboxState }>;
 
@@ -76,7 +85,14 @@ export type State = Readonly<{
   /** Grows whenever email arrives or changes, so lists know to reload. */
   mailRevision: number;
   openMailId: string | null;
-  outbox: readonly PendingMessage[];
+  companies: Readonly<Record<string, Company>>;
+  contacts: Readonly<Record<string, Contact>>;
+  conversations: Readonly<Record<string, Conversation>>;
+  /** Every known support message, and which conversations are complete. */
+  supportMessages: Readonly<Record<string, SupportMessage>>;
+  loadedConversations: readonly string[];
+  openConversationId: string | null;
+  outbox: readonly (PendingMessage | PendingAnswer)[];
   /** Laid over confirmed data by the selectors, oldest first. */
   changes: readonly PendingChange[];
   unread: Readonly<Record<string, Unread>>;
@@ -107,6 +123,12 @@ export const initialState: State = {
   staleMail: [],
   mailRevision: 0,
   openMailId: null,
+  companies: {},
+  contacts: {},
+  conversations: {},
+  supportMessages: {},
+  loadedConversations: [],
+  openConversationId: null,
   outbox: [],
   changes: [],
   unread: {},
@@ -132,6 +154,11 @@ export type Proposal =
   | { type: "mail"; threadId: string; messages: readonly MailMessage[] }
   | { type: "mail.opened"; threadId: string | null }
   | { type: "mail.read"; threadId: string }
+  | { type: "company"; company: Company }
+  | { type: "contact"; contact: Contact }
+  | { type: "support.message"; message: SupportMessage }
+  | { type: "support"; conversationId: string; messages: readonly SupportMessage[] }
+  | { type: "support.opened"; conversationId: string | null }
   | { type: "channel.opened"; channelId: string | null }
   | { type: "channel.read"; channelId: string }
   | { type: "target"; messageId: string | null }
@@ -139,7 +166,7 @@ export type Proposal =
   | { type: "notice"; text: string | null }
   | { type: "thread.opened"; parentId: string }
   | { type: "thread.closed" }
-  | { type: "send.queued"; pending: PendingMessage }
+  | { type: "send.queued"; pending: PendingMessage | PendingAnswer }
   | { type: "send.started"; clientId: string }
   /** Network trouble: back to the queue, sent again once online. */
   | { type: "send.requeued"; clientId: string }
@@ -152,7 +179,7 @@ export type Proposal =
   | { type: "change.settled"; id: string; result: Confirmed | null };
 
 /** The new version of whatever a change was made to. */
-export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem };
+export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem } | { conversation: Conversation };
 
 export function present(state: State, p: Proposal): State {
   switch (p.type) {
@@ -173,6 +200,9 @@ export function present(state: State, p: Proposal): State {
         unread: p.snapshot.unread,
         inbox: byId(p.snapshot.inbox.items),
         mailbox: p.snapshot.mailbox,
+        companies: byId(p.snapshot.companies),
+        contacts: byId(p.snapshot.contacts),
+        conversations: byId(p.snapshot.conversations),
         // Events may have been missed, so whatever is loaded could be out of date.
         staleMail: Object.keys(state.mail),
         mailRevision: state.mailRevision + 1,
@@ -242,6 +272,24 @@ export function present(state: State, p: Proposal): State {
       return { ...state, mail: { ...state.mail, [p.threadId]: messages.map((m) => ({ ...m, seen: true })) } };
     }
 
+    case "company":
+      return applyEvent(state, { type: "company.saved", company: p.company });
+
+    case "contact":
+      return applyEvent(state, { type: "contact.saved", contact: p.contact });
+
+    case "support":
+      return {
+        ...acceptSupport(state, p.messages),
+        loadedConversations: [...new Set([...state.loadedConversations, p.conversationId])],
+      };
+
+    case "support.message":
+      return acceptSupport(state, [p.message]);
+
+    case "support.opened":
+      return p.conversationId === state.openConversationId ? state : { ...state, openConversationId: p.conversationId };
+
     case "channel.opened":
       if (p.channelId === state.activeChannelId) return state;
       return { ...state, activeChannelId: p.channelId, openThreadId: null, targetId: null };
@@ -292,6 +340,7 @@ export function present(state: State, p: Proposal): State {
       const settled = { ...state, changes: state.changes.filter((c) => c.id !== p.id) };
       if (!p.result) return settled;
       if ("message" in p.result) return acceptMessage(settled, p.result.message);
+      if ("conversation" in p.result) return acceptConversation(settled, p.result.conversation);
       return "issue" in p.result ? acceptIssue(settled, p.result.issue) : acceptItem(settled, p.result.item);
     }
   }
@@ -325,6 +374,18 @@ function applyEvent(state: State, event: ServerEvent): State {
         staleMail: [...new Set([...state.staleMail, ...event.threadIds.filter((id) => state.mail[id])])],
         mailRevision: state.mailRevision + 1,
       };
+    case "company.saved": {
+      const { company } = event;
+      return { ...state, companies: { ...state.companies, [company.id]: newest(state.companies[company.id], company) } };
+    }
+    case "contact.saved": {
+      const { contact } = event;
+      return { ...state, contacts: { ...state.contacts, [contact.id]: newest(state.contacts[contact.id], contact) } };
+    }
+    case "conversation.saved":
+      return acceptConversation(state, event.conversation);
+    case "support.message":
+      return acceptSupport(state, [event.message]);
   }
 }
 
@@ -363,6 +424,21 @@ const acceptItem = (state: State, item: InboxItem): State => ({
   inbox: { ...state.inbox, [item.id]: newest(state.inbox[item.id], item) },
 });
 
+const acceptConversation = (state: State, c: Conversation): State => ({
+  ...state,
+  conversations: { ...state.conversations, [c.id]: newest(state.conversations[c.id], c) },
+});
+
+/** Support messages never change, so whichever copy comes last is fine. */
+function acceptSupport(state: State, incoming: readonly SupportMessage[]): State {
+  const arrived = new Set(incoming.map((m) => m.clientId));
+  return {
+    ...state,
+    supportMessages: { ...state.supportMessages, ...byId(incoming) },
+    outbox: state.outbox.filter((p) => !("conversationId" in p && arrived.has(p.clientId))),
+  };
+}
+
 function countUnread(state: State, m: Message): State {
   if (!state.me || m.authorId === state.me.id) return state;
   const before = state.unread[m.channelId] ?? { count: 0, mentions: 0 };
@@ -390,7 +466,7 @@ const updateChange = (state: State, id: string, to: PendingChange["state"]): Sta
   changes: state.changes.map((c) => (c.id === id ? { ...c, state: to } : c)),
 });
 
-function updatePending(state: State, clientId: string, patch: Partial<PendingMessage>): State {
+function updatePending(state: State, clientId: string, patch: Pick<Pending, "state" | "error">): State {
   if (!state.outbox.some((m) => m.clientId === clientId)) return state;
   return { ...state, outbox: state.outbox.map((m) => (m.clientId === clientId ? { ...m, ...patch } : m)) };
 }
@@ -419,6 +495,7 @@ function applyToMessage(m: Message, change: Change, myId: string): Message {
     case "react":
       return { ...m, reactions: withReaction(m.reactions, change.emoji, myId, change.on) };
     case "update-issue":
+    case "update-conversation":
     case "update-inbox":
       return m;
   }
@@ -484,18 +561,20 @@ export function channelTitle(s: State, channel: Channel): string {
   return other ? (s.users[other]?.name ?? "Unknown") : `${s.me?.name} (you)`;
 }
 
+const pendingMessages = (s: State): readonly PendingMessage[] => s.outbox.filter((p) => "channelId" in p);
+
 /** A deleted message stays visible only while its thread still has replies. */
 const isGone = (m: Message): boolean => m.deletedAt !== null && m.replyCount === 0;
 
 /** Confirmed messages followed by this channel's pending sends. */
 export function selectTimeline(s: State, channelId: string): readonly TimelineItem[] {
   const confirmed = (s.timelines[channelId]?.ids ?? []).map((id) => viewMessage(s, id)).filter((m) => !isGone(m));
-  return [...confirmed, ...s.outbox.filter((p) => p.channelId === channelId && p.parentId === null)];
+  return [...confirmed, ...pendingMessages(s).filter((p) => p.channelId === channelId && p.parentId === null)];
 }
 
 export function selectThread(s: State, parentId: string): readonly TimelineItem[] {
   const confirmed = (s.threads[parentId] ?? []).map((id) => viewMessage(s, id)).filter((m) => !isGone(m));
-  return [...confirmed, ...s.outbox.filter((p) => p.parentId === parentId)];
+  return [...confirmed, ...pendingMessages(s).filter((p) => p.parentId === parentId)];
 }
 
 export const selectOpenThreadParent = (s: State): Message | null =>
@@ -527,6 +606,10 @@ export const selectInboxUnread = (s: State): number => selectInbox(s).filter((i)
 function isOnScreen(s: State, item: InboxItem): boolean {
   if (!s.focused) return false;
   if (!("channelId" in item)) {
+    if (item.cause.kind === "support") {
+      const id = item.cause.conversationId;
+      return s.openConversationId === id && s.loadedConversations.includes(id);
+    }
     const id = item.cause.mailThreadId;
     return s.openMailId === id && s.mail[id] !== undefined && !s.staleMail.includes(id);
   }
@@ -539,6 +622,42 @@ function isOnScreen(s: State, item: InboxItem): boolean {
 export const selectMailItem = (s: State, threadId: string): InboxItem | null =>
   selectInbox(s).find((i) => i.cause.kind === "email" && i.cause.mailThreadId === threadId) ?? null;
 
+/** Support requests, latest activity first. */
+export const selectConversations = (s: State): readonly Conversation[] =>
+  Object.values(s.conversations)
+    .map((c) => viewConversation(s, c))
+    .sort((a, b) => b.at - a.at);
+
+export const selectConversation = (s: State, id: string): Conversation | null =>
+  s.conversations[id] ? viewConversation(s, s.conversations[id]) : null;
+
+/** How many customers are waiting for an answer. */
+export const selectWaiting = (s: State): number =>
+  selectConversations(s).filter((c) => c.waiting && c.status === "open").length;
+
+function viewConversation(s: State, conversation: Conversation): Conversation {
+  return s.changes.reduce(
+    (c, { change }) =>
+      change.kind === "update-conversation" && change.conversationId === c.id ? { ...c, status: change.status } : c,
+    conversation,
+  );
+}
+
+/** A support conversation followed by what hasn't been sent yet. */
+export const selectSupportMessages = (s: State, id: string): readonly (SupportMessage | PendingAnswer)[] => [
+  ...Object.values(s.supportMessages)
+    .filter((m) => m.conversationId === id)
+    .sort((a, b) => (a.id < b.id ? -1 : 1)),
+  ...s.outbox.filter((p) => "conversationId" in p).filter((p) => p.conversationId === id),
+];
+
+/** "Jo, Acme" */
+export function contactTitle(s: State, contactId: string): string {
+  const contact = s.contacts[contactId];
+  if (!contact) return "Unknown";
+  return [contact.name, s.companies[contact.companyId]?.name].filter(Boolean).join(", ");
+}
+
 // --- Next actions ---
 
 export type Effect =
@@ -548,6 +667,7 @@ export type Effect =
   | { kind: "read-item"; itemId: string; at: number }
   | { kind: "load-mail"; threadId: string }
   | { kind: "read-mail"; threadId: string }
+  | { kind: "load-support"; conversationId: string }
   | { kind: "send"; clientId: string }
   | { kind: "change"; id: string };
 
@@ -563,6 +683,8 @@ export function effectKey(e: Effect): string {
     case "load-mail":
     case "read-mail":
       return `${e.kind}:${e.threadId}`;
+    case "load-support":
+      return `${e.kind}:${e.conversationId}`;
     case "send":
       return `${e.kind}:${e.clientId}`;
     case "change":
@@ -591,6 +713,10 @@ export function nextActions(s: State): readonly Effect[] {
     const mail = s.mail[mailId];
     if (!mail || s.staleMail.includes(mailId)) effects.push({ kind: "load-mail", threadId: mailId });
     else if (s.focused && mail.some((m) => !m.seen && !m.outgoing)) effects.push({ kind: "read-mail", threadId: mailId });
+  }
+  const conversationId = s.openConversationId;
+  if (conversationId && s.conversations[conversationId] && !s.loadedConversations.includes(conversationId)) {
+    effects.push({ kind: "load-support", conversationId });
   }
   // One at a time, oldest first, so things reach the server in the order the user did them.
   const nextSend = s.outbox.find((p) => p.state === "queued");

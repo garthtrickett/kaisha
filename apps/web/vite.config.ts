@@ -5,6 +5,8 @@ const server = process.env.KAISHA_SERVER ?? "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react()],
+  // Customers get their own page, without any of the team's app in it.
+  build: { rollupOptions: { input: ["index.html", "support/index.html"] } },
   server: {
     port: 5173,
     proxy: {

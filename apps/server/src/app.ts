@@ -7,9 +7,10 @@ import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
 import { pushRoutes } from "./push";
+import { portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
 import { currentSeq } from "./sync";
 
-export type AppDeps = AuthDeps & ChatDeps & { mail: MailGateway };
+export type AppDeps = AuthDeps & ChatDeps & SupportDeps & { mail: MailGateway };
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -23,6 +24,7 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(deps));
+  app.route("/api/support", portalRoutes(deps));
 
   app.use("/api/*", requireUser(db));
   app.route("/api/me", meRoutes(deps));
@@ -40,6 +42,7 @@ export function createApp(deps: AppDeps) {
         messages: messagesById(db, items.flatMap((i) => (i.cause.kind === "message" ? [i.cause.messageId] : []))),
       },
       mailbox: deps.mail.addressOf(me.id),
+      ...supportSnapshot(db),
       seq: currentSeq(db),
     });
   });
@@ -56,6 +59,7 @@ export function createApp(deps: AppDeps) {
     }),
   );
   app.route("/api/mail", mailRoutes(deps));
+  app.route("/api/customers", supportRoutes(deps));
   app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

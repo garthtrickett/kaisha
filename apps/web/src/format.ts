@@ -72,6 +72,10 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
 export const when = (at: number): string =>
   (new Date(at).toDateString() === new Date().toDateString() ? timeFmt : dateFmt).format(at);
 
+/** The date too, unless it was today. */
+export const dayAndTime = (at: number): string =>
+  new Date(at).toDateString() === new Date().toDateString() ? timeFmt.format(at) : `${dateFmt.format(at)}, ${timeFmt.format(at)}`;
+
 export const splitAddresses = (typed: string): string[] => typed.split(/[,;\s]+/).filter(Boolean);
 
 /** Who an answer goes to. Answering your own message continues with the same people. */

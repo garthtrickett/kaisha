@@ -7,6 +7,10 @@ import {
   AttachmentResponse,
   AuthConfig,
   ChannelResponse,
+  CompanyResponse,
+  ContactResponse,
+  ConversationResponse,
+  CustomerResponse,
   InboxItemResponse,
   IssueResponse,
   MailThreadResponse,
@@ -16,15 +20,21 @@ import {
   PushKeyResponse,
   SearchResponse,
   Snapshot,
+  SupportMessageResponse,
+  SupportMessagesResponse,
   SyncFrame,
   UserResponse,
   type Attachment,
   type Channel,
+  type Contact,
+  type ContactPatch,
+  type ConversationStatus,
   type InboxItem,
   type InboxState,
   type Issue,
   type IssuePatch,
   type MailMessage,
+  type NewCustomer,
   type NewIssue,
   type OutgoingMail,
   type Message,
@@ -39,6 +49,8 @@ import {
   type Change,
   type Confirmed,
   type Effect,
+  type PendingAnswer,
+  type PendingMessage,
   type Proposal,
   type State,
 } from "./model";
@@ -152,6 +164,8 @@ export class KaishaClient {
       case "read-mail":
         await this.api(`/api/mail/threads/${enc(effect.threadId)}/read`, z.unknown(), { method: "POST" });
         return this.present({ type: "mail.read", threadId: effect.threadId });
+      case "load-support":
+        return this.loadSupport(effect.conversationId);
       case "send":
         return this.send(effect.clientId);
       case "change":
@@ -168,6 +182,11 @@ export class KaishaClient {
   private async loadThread(channelId: string, parentId: string): Promise<void> {
     const page = await this.api(`/api/channels/${enc(channelId)}/messages?parentId=${enc(parentId)}`, MessagePage);
     this.present({ type: "thread", parentId, messages: page.messages });
+  }
+
+  private async loadSupport(conversationId: string): Promise<void> {
+    const { messages } = await this.api(`/api/customers/conversations/${enc(conversationId)}/messages`, SupportMessagesResponse);
+    this.present({ type: "support", conversationId, messages });
   }
 
   // --- Lifecycle actions ---
@@ -234,6 +253,11 @@ export class KaishaClient {
   /** Null when no email is on screen. */
   openMail(threadId: string | null): void {
     this.present({ type: "mail.opened", threadId });
+  }
+
+  /** Null when no support conversation is on screen. */
+  openConversation(conversationId: string | null): void {
+    this.present({ type: "support.opened", conversationId });
   }
 
   openThread(parentId: string): void {
@@ -306,6 +330,26 @@ export class KaishaClient {
     });
   }
 
+  /** Answers a customer, who is emailed too, or leaves a note only the team sees. Optimistic, like `sendMessage`. */
+  answer(conversationId: string, kind: "reply" | "note", body: string): void {
+    const me = this.state.me;
+    const text = body.trim();
+    if (!me || !text) return;
+    this.present({
+      type: "send.queued",
+      pending: {
+        clientId: this.newClientId(),
+        conversationId,
+        kind,
+        authorId: me.id,
+        body: text,
+        createdAt: this.now(),
+        state: "queued",
+        error: null,
+      },
+    });
+  }
+
   retrySend(clientId: string): void {
     this.present({ type: "send.requeued", clientId });
   }
@@ -333,6 +377,10 @@ export class KaishaClient {
     this.change({ kind: "update-issue", issueId, patch });
   }
 
+  setConversationStatus(conversationId: string, status: ConversationStatus): void {
+    this.change({ kind: "update-conversation", conversationId, status });
+  }
+
   updateInbox(item: InboxItem, state: InboxState): void {
     this.change({ kind: "update-inbox", itemId: item.id, at: item.at, state });
   }
@@ -357,6 +405,33 @@ export class KaishaClient {
     const { issue } = await this.api("/api/issues", IssueResponse, { method: "POST", body: input });
     this.present({ type: "issue", issue });
     return issue;
+  }
+
+  async addCustomer(customer: NewCustomer): Promise<void> {
+    const { company, contact } = await this.api("/api/customers", CustomerResponse, { method: "POST", body: customer });
+    this.present({ type: "company", company });
+    this.present({ type: "contact", contact });
+  }
+
+  async renameCompany(companyId: string, name: string): Promise<void> {
+    const { company } = await this.api(`/api/customers/companies/${enc(companyId)}`, CompanyResponse, {
+      method: "PATCH",
+      body: { name },
+    });
+    this.present({ type: "company", company });
+  }
+
+  async updateContact(contactId: string, patch: ContactPatch): Promise<void> {
+    const { contact } = await this.api(`/api/customers/contacts/${enc(contactId)}`, ContactResponse, {
+      method: "PATCH",
+      body: patch,
+    });
+    this.present({ type: "contact", contact });
+  }
+
+  /** Emails them where to ask for help. */
+  async invite(contact: Contact): Promise<void> {
+    await this.api(`/api/customers/contacts/${enc(contact.id)}/invite`, z.unknown(), { method: "POST" });
   }
 
   search(query: string): Promise<SearchResponse> {
@@ -405,22 +480,30 @@ export class KaishaClient {
     if (!pending || pending.state !== "queued") return;
     this.present({ type: "send.started", clientId });
     try {
-      const { message } = await this.api(`/api/channels/${enc(pending.channelId)}/messages`, MessageResponse, {
-        method: "POST",
-        body: {
-          body: pending.body,
-          parentId: pending.parentId,
-          clientId,
-          attachmentIds: pending.attachments.map((a) => a.id),
-        },
-      });
-      this.present({ type: "message", message });
+      if ("conversationId" in pending) await this.sendAnswer(pending);
+      else await this.postMessage(pending);
     } catch (err) {
       // The server dedupes on clientId, so requeueing after a network error is safe.
       if (isNetworkError(err)) this.present({ type: "send.requeued", clientId });
       else this.present({ type: "send.failed", clientId, error: (err as Error).message });
       throw err;
     }
+  }
+
+  private async postMessage(p: PendingMessage): Promise<void> {
+    const { message } = await this.api(`/api/channels/${enc(p.channelId)}/messages`, MessageResponse, {
+      method: "POST",
+      body: { body: p.body, parentId: p.parentId, clientId: p.clientId, attachmentIds: p.attachments.map((a) => a.id) },
+    });
+    this.present({ type: "message", message });
+  }
+
+  private async sendAnswer({ conversationId, kind, body, clientId }: PendingAnswer): Promise<void> {
+    const { message } = await this.api(`/api/customers/conversations/${enc(conversationId)}/messages`, SupportMessageResponse, {
+      method: "POST",
+      body: { kind, body, clientId },
+    });
+    this.present({ type: "support.message", message });
   }
 
   private async sendChange(id: string): Promise<void> {
@@ -455,6 +538,11 @@ export class KaishaClient {
         });
       case "update-issue":
         return this.api(`/api/issues/${enc(change.issueId)}`, IssueResponse, { method: "PATCH", body: change.patch });
+      case "update-conversation":
+        return this.api(`/api/customers/conversations/${enc(change.conversationId)}`, ConversationResponse, {
+          method: "PATCH",
+          body: { status: change.status },
+        });
       case "update-inbox":
         return this.requestInbox(change.itemId, change.at, change.state);
     }
@@ -500,6 +588,7 @@ export class KaishaClient {
           const channelId = s.messages[parentId]?.channelId;
           return channelId && this.loadThread(channelId, parentId);
         }),
+        ...s.loadedConversations.map((id) => this.loadSupport(id)),
       ]);
       this.connect();
     } catch (err) {

@@ -49,6 +49,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",
     allowedEmails: opts.allowedEmails ?? [],
+    support: { name: "Acme support", hint: "" },
     sendMail: async (m) => void mail.push(m),
   });
 

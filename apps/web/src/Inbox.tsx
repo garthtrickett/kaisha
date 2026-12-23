@@ -3,12 +3,15 @@ import { ISSUE_PREFIX, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
 import { when } from "./format";
 import { useShortcut } from "./Issues";
-import { channelUrl, issueUrl, mailUrl } from "./route";
+import { channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 /** How an item reads in the list and where it leads. */
 function describe(s: State, item: InboxItem): { title: string; preview: string; url: string } {
   if (!("channelId" in item)) {
+    if (item.cause.kind === "support") {
+      return { title: item.cause.title, preview: item.cause.preview, url: supportUrl(item.cause.conversationId) };
+    }
     const { from, subject, preview, mailThreadId } = item.cause;
     return { title: from, preview: [subject, preview].filter(Boolean).join(" · "), url: mailUrl(mailThreadId) };
   }
@@ -86,7 +89,7 @@ export function InboxPage({ client }: { client: KaishaClient }) {
       </header>
       {items.length === 0 ? (
         <div className="muted empty">
-          Nothing needs you. Direct messages, mentions, replies, email and your issues show up here.
+          Nothing needs you. Direct messages, mentions, replies, email, support requests and your issues show up here.
         </div>
       ) : (
         <div className="scroll">

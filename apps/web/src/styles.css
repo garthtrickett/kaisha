@@ -204,6 +204,31 @@ time, .edited { color: var(--muted); font-size: 12px; }
 .mail-message > .row { padding: 8px 12px; flex-wrap: wrap; }
 .mail-form { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 dialog .mail-form { border: 0; padding: 0; }
+
+/* Support and customers */
+.conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation { padding: 8px 0; }
+.conversation .message { padding: 10px 16px; border-left: 3px solid transparent; }
+.message.support-customer { border-left-color: var(--accent); }
+.message.support-note { background: var(--for-me); }
+.message.support-note .chip { margin: 0; padding: 0 6px; }
+.answer { flex: none; display: grid; gap: 8px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.answer.note textarea { background: var(--for-me); }
+.company { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.company h2 { font-size: 15px; overflow-wrap: anywhere; }
+.contact { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+.contact .grow { min-width: 0; overflow-wrap: anywhere; }
+.portal { display: flex; flex-direction: column; height: 100dvh; max-width: 720px; margin: 0 auto; }
+.portal .inbox-row a { padding-left: 16px; }
+.portal-ask { display: grid; gap: 14px; padding: 24px 16px; }
+.portal-ask h1 { font-size: 20px; }
+.portal-heading { font-size: 14px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
+.portal-reply { flex: none; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.bubbles { padding: 16px; }
+.bubble { width: fit-content; max-width: 85%; margin-bottom: 10px; padding: 8px 12px; border-radius: 12px; background: var(--bg-side); }
+.bubble.mine { margin-left: auto; background: light-dark(#e6e5fb, #2d2b52); }
+.bubble .small { margin-top: 2px; }
+
 .status { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--muted); }
 .status.backlog { border-style: dotted; }
 .status.in_progress { border-color: #eab308; background: linear-gradient(90deg, #eab308 50%, transparent 50%); }

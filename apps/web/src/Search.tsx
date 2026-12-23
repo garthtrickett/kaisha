@@ -1,14 +1,14 @@
-import { channelTitle, selectChannels, selectIssues, type KaishaClient } from "@kaisha/client";
+import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, type KaishaClient } from "@kaisha/client";
 import { ISSUE_PREFIX, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
-import { channelUrl, issueUrl, mailUrl } from "./route";
+import { CUSTOMERS_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 type Result = { key: string; label: string; detail: string; go: () => void };
 
 const NOTHING: SearchResponse = { messages: [], mail: [] };
 
-/** Jump to any channel, person, issue, message or email. */
+/** Jump to any channel, person, customer, issue, message or email. */
 export function SearchDialog({ client, onClose }: { client: KaishaClient; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
@@ -17,6 +17,8 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
   const channels = useSelector(client, selectChannels);
   const issues = useSelector(client, selectIssues);
   const users = useSelector(client, (s) => s.users);
+  const contacts = useSelector(client, (s) => s.contacts);
+  const conversations = useSelector(client, selectConversations);
 
   useEffect(() => dialog.current?.showModal(), []);
 
@@ -66,6 +68,18 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       detail: `${ISSUE_PREFIX}-${i.number}`,
       go: goto(issueUrl(i.number)),
     })),
+    ...(q ? Object.values(contacts).filter((c) => has(`${contactTitle(client.getState(), c.id)} ${c.email}`)).slice(0, 5) : []).map((c) => ({
+      key: c.id,
+      label: contactTitle(client.getState(), c.id),
+      detail: "Customer",
+      go: goto(CUSTOMERS_URL),
+    })),
+    ...(q ? conversations.filter((c) => has(`${c.subject} ${contactTitle(client.getState(), c.contactId)}`)).slice(0, 5) : []).map((c) => ({
+      key: c.id,
+      label: c.subject,
+      detail: `${contactTitle(client.getState(), c.contactId)}, support`,
+      go: goto(supportUrl(c.id)),
+    })),
     ...found.messages.map((m) => {
       const { where, url } = placeOf(m);
       return { key: m.id, label: m.body, detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
@@ -85,7 +99,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
       <input
         autoFocus
         aria-label="Search"
-        placeholder="Search messages, email, issues and people"
+        placeholder="Search messages, email, issues, people and customers"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
