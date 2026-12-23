@@ -6,6 +6,8 @@
 import type {
   Attachment,
   Channel,
+  InboxItem,
+  InboxState,
   Issue,
   IssuePatch,
   Message,
@@ -37,7 +39,9 @@ export type Change =
   | Readonly<{ kind: "edit-message"; messageId: string; body: string }>
   | Readonly<{ kind: "delete-message"; messageId: string }>
   | Readonly<{ kind: "react"; messageId: string; emoji: string; on: boolean }>
-  | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>;
+  | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>
+  /** `at` is the activity the user had seen; anything newer cancels the change. */
+  | Readonly<{ kind: "update-inbox"; itemId: string; at: number; state: InboxState }>;
 
 export type PendingChange = Readonly<{ id: string; change: Change; state: "queued" | "sending" }>;
 
@@ -61,6 +65,7 @@ export type State = Readonly<{
   /** Loaded thread reply ids, oldest first, keyed by parent id. */
   threads: Readonly<Record<string, readonly string[]>>;
   issues: Readonly<Record<string, Issue>>;
+  inbox: Readonly<Record<string, InboxItem>>;
   outbox: readonly PendingMessage[];
   /** Laid over confirmed data by the selectors, oldest first. */
   changes: readonly PendingChange[];
@@ -86,6 +91,7 @@ export const initialState: State = {
   timelines: {},
   threads: {},
   issues: {},
+  inbox: {},
   outbox: [],
   changes: [],
   unread: {},
@@ -107,6 +113,7 @@ export type Proposal =
   | { type: "message"; message: Message }
   | { type: "channel"; channel: Channel }
   | { type: "issue"; issue: Issue }
+  | { type: "inbox"; item: InboxItem }
   | { type: "channel.opened"; channelId: string | null }
   | { type: "channel.read"; channelId: string }
   | { type: "target"; messageId: string | null }
@@ -124,7 +131,10 @@ export type Proposal =
   | { type: "change.started"; id: string }
   | { type: "change.requeued"; id: string }
   /** The server answered: with the new version, or null if it refused. */
-  | { type: "change.settled"; id: string; result: { message: Message } | { issue: Issue } | null };
+  | { type: "change.settled"; id: string; result: Confirmed | null };
+
+/** The new version of whatever a change was made to. */
+export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem };
 
 export function present(state: State, p: Proposal): State {
   switch (p.type) {
@@ -136,13 +146,14 @@ export function present(state: State, p: Proposal): State {
 
     case "snapshot":
       return {
-        ...state,
+        ...mergeMessages(state, p.snapshot.inbox.messages),
         me: p.snapshot.me,
         seq: p.snapshot.seq,
         users: byId(p.snapshot.users),
         channels: byId(p.snapshot.channels),
         issues: byId(p.snapshot.issues),
         unread: p.snapshot.unread,
+        inbox: byId(p.snapshot.inbox.items),
       };
 
     case "event":
@@ -189,6 +200,9 @@ export function present(state: State, p: Proposal): State {
 
     case "issue":
       return acceptIssue(state, p.issue);
+
+    case "inbox":
+      return acceptItem(state, p.item);
 
     case "channel.opened":
       if (p.channelId === state.activeChannelId) return state;
@@ -239,7 +253,8 @@ export function present(state: State, p: Proposal): State {
     case "change.settled": {
       const settled = { ...state, changes: state.changes.filter((c) => c.id !== p.id) };
       if (!p.result) return settled;
-      return "message" in p.result ? acceptMessage(settled, p.result.message) : acceptIssue(settled, p.result.issue);
+      if ("message" in p.result) return acceptMessage(settled, p.result.message);
+      return "issue" in p.result ? acceptIssue(settled, p.result.issue) : acceptItem(settled, p.result.item);
     }
   }
 }
@@ -264,6 +279,8 @@ function applyEvent(state: State, event: ServerEvent): State {
     case "issue.created":
     case "issue.updated":
       return acceptIssue(state, event.issue);
+    case "inbox.updated":
+      return acceptItem(state, event.item);
   }
 }
 
@@ -295,6 +312,11 @@ function acceptMessage(state: State, m: Message): State {
 const acceptIssue = (state: State, issue: Issue): State => ({
   ...state,
   issues: { ...state.issues, [issue.id]: newest(state.issues[issue.id], issue) },
+});
+
+const acceptItem = (state: State, item: InboxItem): State => ({
+  ...state,
+  inbox: { ...state.inbox, [item.id]: newest(state.inbox[item.id], item) },
 });
 
 function countUnread(state: State, m: Message): State {
@@ -353,6 +375,7 @@ function applyToMessage(m: Message, change: Change, myId: string): Message {
     case "react":
       return { ...m, reactions: withReaction(m.reactions, change.emoji, myId, change.on) };
     case "update-issue":
+    case "update-inbox":
       return m;
   }
 }
@@ -375,6 +398,13 @@ function viewIssue(s: State, issue: Issue): Issue {
   return s.changes.reduce(
     (i, { change }) => (change.kind === "update-issue" && change.issueId === i.id ? { ...i, ...change.patch } : i),
     issue,
+  );
+}
+
+function viewItem(s: State, item: InboxItem): InboxItem {
+  return s.changes.reduce(
+    (i, { change: c }) => (c.kind === "update-inbox" && c.itemId === i.id && c.at === i.at ? { ...i, state: c.state } : i),
+    item,
   );
 }
 
@@ -440,13 +470,21 @@ export const selectIssue = (s: State, number: number): Issue | null => {
   return issue ? viewIssue(s, issue) : null;
 };
 
-/** What to draw attention to: everything in a conversation, but only mentions elsewhere. */
-export function selectAttention(s: State): number {
-  return Object.entries(s.unread).reduce(
-    (n, [id, u]) => n + (s.channels[id]?.members ? Math.max(u.count, u.mentions) : u.mentions),
-    0,
-  );
-}
+/** Everything not done yet, latest activity first. */
+export const selectInbox = (s: State): readonly InboxItem[] =>
+  Object.values(s.inbox)
+    .map((i) => viewItem(s, i))
+    .filter((i) => i.state !== "done")
+    .sort((a, b) => b.at - a.at);
+
+export const selectInboxUnread = (s: State): number => selectInbox(s).filter((i) => i.state === "unread").length;
+
+/** Whether the user is looking at what an inbox item is about. */
+const isOnScreen = (s: State, item: InboxItem): boolean =>
+  s.focused &&
+  s.activeChannelId === item.channelId &&
+  s.timelines[item.channelId] !== undefined &&
+  (item.threadId === null || (s.openThreadId === item.threadId && s.threads[item.threadId] !== undefined));
 
 // --- Next actions ---
 
@@ -454,6 +492,7 @@ export type Effect =
   | { kind: "load-latest"; channelId: string }
   | { kind: "load-thread"; channelId: string; parentId: string }
   | { kind: "mark-read"; channelId: string }
+  | { kind: "read-item"; itemId: string; at: number }
   | { kind: "send"; clientId: string }
   | { kind: "change"; id: string };
 
@@ -464,6 +503,8 @@ export function effectKey(e: Effect): string {
       return `${e.kind}:${e.channelId}`;
     case "load-thread":
       return `${e.kind}:${e.parentId}`;
+    case "read-item":
+      return `${e.kind}:${e.itemId}:${e.at}`;
     case "send":
       return `${e.kind}:${e.clientId}`;
     case "change":
@@ -483,6 +524,9 @@ export function nextActions(s: State): readonly Effect[] {
   const parent = selectOpenThreadParent(s);
   if (parent && !s.threads[parent.id]) {
     effects.push({ kind: "load-thread", channelId: parent.channelId, parentId: parent.id });
+  }
+  for (const item of selectInbox(s)) {
+    if (item.state === "unread" && isOnScreen(s, item)) effects.push({ kind: "read-item", itemId: item.id, at: item.at });
   }
   // One at a time, oldest first, so things reach the server in the order the user did them.
   const nextSend = s.outbox.find((p) => p.state === "queued");

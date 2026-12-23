@@ -14,6 +14,7 @@ import { listUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
+import { deliver } from "../inbox";
 import type { Notify } from "../push";
 import { recordEvent, type Broadcaster } from "../sync";
 import { attachFiles, removeFromDisk, unattachable } from "./files";
@@ -35,6 +36,7 @@ import {
   changeProblem,
   clampLimit,
   ftsQuery,
+  inboxEntry,
   notificationFor,
   notifyTargets,
   replyProblem,
@@ -156,26 +158,30 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
       const mentions = mentionedUserIds(req.body, listUsers(db)).filter(
         (u) => !channel.members || channel.members.includes(u),
       );
-      const { message, recorded } = transaction(db, () => {
+      const threadUserIds = parent ? [parent.authorId, ...replies(db, parent.id).map((r) => r.authorId)] : [];
+      const { message, targets, recorded } = transaction(db, () => {
         db.prepare(
           `INSERT INTO messages (id, channel_id, author_id, body, parent_id, client_id, mentions, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(id, channel.id, author.id, req.body, parentId, req.clientId, JSON.stringify(mentions), Date.now());
         attachFiles(db, req.attachmentIds, id);
         const message = getMessage(db, id)!;
-        return { message, recorded: recordEvent(db, { type: "message.created", message }, channel.members) };
+        const targets = notifyTargets({
+          message,
+          members: channel.members,
+          watchers: channel.watchers,
+          threadUserIds,
+        });
+        const recorded = [
+          recordEvent(db, { type: "message.created", message }, channel.members),
+          ...targets.map((userId) => deliver(db, inboxEntry(message, channel, userId))),
+        ];
+        return { message, targets, recorded };
       });
-      live.broadcast(recorded);
+      recorded.forEach((r) => live.broadcast(r));
       // The parent's reply count changed; `message` is already stored, so this only announces it.
       if (parentId) changeMessage(db, live, channel, parentId, () => {});
 
-      const threadUserIds = parent ? [parent.authorId, ...replies(db, parent.id).map((r) => r.authorId)] : [];
-      const targets = notifyTargets({
-        message,
-        members: channel.members,
-        watchers: channel.watchers,
-        threadUserIds,
-      });
       notify(targets, notificationFor(message, author.name, channel));
       return c.json({ message }, 201);
     })

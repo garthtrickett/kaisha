@@ -122,6 +122,23 @@ const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE inbox_items (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- What it's about; new activity on the same subject updates the same item.
+    subject TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('unread', 'read', 'done')),
+    at INTEGER NOT NULL,
+    actor_id TEXT NOT NULL REFERENCES users(id),
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    thread_id TEXT,
+    cause TEXT NOT NULL,
+    UNIQUE (user_id, subject)
+  );
+  CREATE INDEX inbox_open ON inbox_items(user_id, at) WHERE state != 'done';
+  `,
 ];
 
 export function openDb(path: string): Db {

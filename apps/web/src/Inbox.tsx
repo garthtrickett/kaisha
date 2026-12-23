@@ -1,0 +1,136 @@
+import { channelTitle, selectInbox, type KaishaClient, type State } from "@kaisha/client";
+import { ISSUE_PREFIX, type InboxItem } from "@kaisha/protocol";
+import { useState } from "react";
+import { useShortcut } from "./Issues";
+import { channelUrl, issueUrl } from "./route";
+import { useSelector } from "./useSelector";
+
+/** How an item reads in the list and where it leads. */
+function describe(s: State, item: InboxItem): { title: string; preview: string; url: string } {
+  const who = s.users[item.actorId]?.name ?? "Someone";
+  const issue = Object.values(s.issues).find((i) => i.channelId === item.channelId);
+  const channel = s.channels[item.channelId];
+  const { cause } = item;
+  const messageId = cause.kind === "message" ? cause.messageId : undefined;
+  const url = issue ? issueUrl(issue.number, messageId) : channelUrl(item.channelId, messageId);
+  if (cause.kind === "assigned") {
+    return { title: `${who} assigned you ${ISSUE_PREFIX}-${issue?.number}`, preview: issue?.title ?? "", url };
+  }
+
+  const message = s.messages[cause.messageId];
+  const preview = message?.deletedAt
+    ? "Message deleted"
+    : message?.body || (message?.attachments.map((a) => a.name).join(", ") ?? "");
+  if (cause.reason === "dm") return { title: who, preview, url };
+  const place = issue
+    ? `${ISSUE_PREFIX}-${issue.number} ${issue.title}`
+    : channel?.members
+      ? "your conversation"
+      : channel && channelTitle(s, channel);
+  const did = { mention: "mentioned you in", reply: "replied in", comment: "commented on" }[cause.reason];
+  return { title: `${who} ${did} ${place}`, preview, url };
+}
+
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const when = (at: number): string =>
+  (new Date(at).toDateString() === new Date().toDateString() ? timeFmt : dateFmt).format(at);
+
+const focusRow = (id: string | undefined) => document.querySelector<HTMLElement>(`[data-inbox="${id}"]`)?.focus();
+
+export function InboxPage({ client }: { client: KaishaClient }) {
+  const items = useSelector(client, selectInbox);
+  const [cursorId, setCursorId] = useState<string | null>(null);
+  const [lastDone, setLastDone] = useState<InboxItem | null>(null);
+  const cursor = Math.max(0, items.findIndex((i) => i.id === cursorId));
+  const selected = items[cursor];
+
+  const finish = (item: InboxItem) => {
+    const at = items.indexOf(item);
+    const next = items[at + 1] ?? items[at - 1];
+    setCursorId(next?.id ?? null);
+    focusRow(next?.id);
+    client.updateInbox(item, "done");
+    setLastDone(item);
+  };
+  const undo = () => {
+    if (!lastDone) return;
+    client.updateInbox(lastDone, lastDone.state);
+    setCursorId(lastDone.id);
+    setLastDone(null);
+  };
+
+  useShortcut((k) => {
+    const step = k === "j" || k === "ArrowDown" ? 1 : k === "k" || k === "ArrowUp" ? -1 : 0;
+    // Real focus, so Enter opens the row like any other link.
+    if (step) focusRow(items[Math.max(0, Math.min(cursor + step, items.length - 1))]?.id);
+    else if (k === "e" && selected) finish(selected);
+    else if (k === "u" && selected) client.updateInbox(selected, selected.state === "unread" ? "read" : "unread");
+    else if (k === "z") undo();
+    else return false;
+    return true;
+  });
+
+  return (
+    <main className="pane">
+      <header className="pane-header">
+        <a className="back" href="#" aria-label="Back">
+          ‹
+        </a>
+        <span className="grow">Inbox</span>
+        {lastDone && (
+          <button title="Undo (Z)" onClick={undo}>
+            Undo done
+          </button>
+        )}
+      </header>
+      {items.length === 0 ? (
+        <div className="muted empty">
+          Nothing needs you. Direct messages, mentions, replies and your issues show up here.
+        </div>
+      ) : (
+        <div className="scroll">
+          {items.map((i) => (
+            <InboxRow
+              key={i.id}
+              client={client}
+              item={i}
+              selected={i === selected}
+              onSelect={() => setCursorId(i.id)}
+              onDone={() => finish(i)}
+            />
+          ))}
+        </div>
+      )}
+    </main>
+  );
+}
+
+function InboxRow({
+  client,
+  item,
+  selected,
+  onSelect,
+  onDone,
+}: {
+  client: KaishaClient;
+  item: InboxItem;
+  selected: boolean;
+  onSelect: () => void;
+  onDone: () => void;
+}) {
+  const { title, preview, url } = useSelector(client, (s) => describe(s, item));
+  return (
+    <div className={`inbox-row ${item.state} ${selected ? "selected" : ""}`} onMouseMove={selected ? undefined : onSelect}>
+      <a href={url} data-inbox={item.id} onFocus={onSelect}>
+        {item.state === "unread" && <span className="unread-dot" role="img" aria-label="Unread" />}
+        <span className="inbox-title">{title}</span>
+        <span className="muted inbox-preview">{preview}</span>
+      </a>
+      <time className="muted small">{when(item.at)}</time>
+      <button title="Done (E)" onClick={onDone}>
+        Done
+      </button>
+    </div>
+  );
+}

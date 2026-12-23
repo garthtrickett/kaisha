@@ -7,6 +7,7 @@ import {
   AttachmentResponse,
   AuthConfig,
   ChannelResponse,
+  InboxItemResponse,
   IssueResponse,
   MessagePage,
   MessageResponse,
@@ -17,6 +18,8 @@ import {
   UserResponse,
   type Attachment,
   type Channel,
+  type InboxItem,
+  type InboxState,
   type Issue,
   type IssuePatch,
   type Message,
@@ -30,6 +33,7 @@ import {
   nextActions,
   present,
   type Change,
+  type Confirmed,
   type Effect,
   type Proposal,
   type State,
@@ -128,6 +132,10 @@ export class KaishaClient {
       case "mark-read":
         await this.api(`/api/channels/${enc(effect.channelId)}/read`, z.unknown(), { method: "POST" });
         return this.present({ type: "channel.read", channelId: effect.channelId });
+      case "read-item": {
+        const { item } = await this.requestInbox(effect.itemId, effect.at, "read");
+        return this.present({ type: "inbox", item });
+      }
       case "send":
         return this.send(effect.clientId);
       case "change":
@@ -304,6 +312,10 @@ export class KaishaClient {
     this.change({ kind: "update-issue", issueId, patch });
   }
 
+  updateInbox(item: InboxItem, state: InboxState): void {
+    this.change({ kind: "update-inbox", itemId: item.id, at: item.at, state });
+  }
+
   private change(change: Change): void {
     this.present({ type: "change.queued", id: this.newClientId(), change });
   }
@@ -393,7 +405,7 @@ export class KaishaClient {
     }
   }
 
-  private requestChange(change: Change): Promise<{ message: Message } | { issue: Issue }> {
+  private requestChange(change: Change): Promise<Confirmed> {
     switch (change.kind) {
       case "edit-message":
         return this.api(`/api/messages/${enc(change.messageId)}`, MessageResponse, {
@@ -408,7 +420,13 @@ export class KaishaClient {
         });
       case "update-issue":
         return this.api(`/api/issues/${enc(change.issueId)}`, IssueResponse, { method: "PATCH", body: change.patch });
+      case "update-inbox":
+        return this.requestInbox(change.itemId, change.at, change.state);
     }
+  }
+
+  private requestInbox(itemId: string, at: number, state: InboxState): Promise<{ item: InboxItem }> {
+    return this.api(`/api/inbox/${enc(itemId)}`, InboxItemResponse, { method: "PATCH", body: { state, at } });
   }
 
   private async api<T extends z.ZodType>(

@@ -1,7 +1,7 @@
 import {
-  selectAttention,
   selectChannels,
   selectDmWith,
+  selectInboxUnread,
   selectIssue,
   selectOpenThreadParent,
   type KaishaClient,
@@ -10,8 +10,9 @@ import type { Message, NewIssue } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { issueFromMessage } from "./format";
+import { InboxPage } from "./Inbox";
 import { IssuePage, IssuesPage, NewIssueDialog, useShortcut } from "./Issues";
-import { ISSUES_URL, channelUrl, parseRoute, type Route } from "./route";
+import { INBOX_URL, ISSUES_URL, channelUrl, parseRoute, type Route } from "./route";
 import { SearchDialog } from "./Search";
 import { SettingsDialog } from "./Settings";
 import { ConfirmSignIn, SignIn } from "./SignIn";
@@ -63,7 +64,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
   const [searching, setSearching] = useState(false);
   const [settings, setSettings] = useState(false);
   const hasThread = useSelector(client, (s) => selectOpenThreadParent(s) !== null);
-  const attention = useSelector(client, selectAttention);
+  const attention = useSelector(client, selectInboxUnread);
   useRoute(client, route);
 
   useEffect(() => {
@@ -94,7 +95,9 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
   return (
     <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
       <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
-      {route.page === "issues" ? (
+      {route.page === "inbox" ? (
+        <InboxPage client={client} />
+      ) : route.page === "issues" ? (
         <IssuesPage client={client} onNew={() => setDraft({})} />
       ) : route.page === "issue" ? (
         <IssuePage client={client} number={route.number} />
@@ -140,6 +143,7 @@ function Sidebar({
   const users = useSelector(client, (s) => Object.values(s.users).sort((a, b) => a.name.localeCompare(b.name)));
   const activeId = useSelector(client, (s) => s.activeChannelId);
   const unread = useSelector(client, (s) => s.unread);
+  const inboxUnread = useSelector(client, selectInboxUnread);
   const issueMentions = useSelector(client, (s) =>
     Object.values(s.issues).reduce((n, i) => n + (s.unread[i.channelId]?.mentions ?? 0), 0),
   );
@@ -159,6 +163,9 @@ function Sidebar({
         <button className="channel" onClick={onSearch}>
           Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
+        <a href={INBOX_URL} className={`channel ${route.page === "inbox" ? "active" : ""} ${inboxUnread ? "unread" : ""}`}>
+          Inbox {inboxUnread > 0 && <span className="badge">{inboxUnread}</span>}
+        </a>
         <a href={ISSUES_URL} className={`channel ${route.page === "issues" || route.page === "issue" ? "active" : ""}`}>
           Issues {issueMentions > 0 && <span className="badge">{issueMentions}</span>}
         </a>

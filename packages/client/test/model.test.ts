@@ -1,10 +1,11 @@
-import type { Issue, Message, Snapshot } from "@kaisha/protocol";
+import type { InboxItem, Issue, Message, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import {
   initialState,
   nextActions,
   present,
-  selectAttention,
+  selectInbox,
+  selectInboxUnread,
   selectIssue,
   selectThread,
   selectTimeline,
@@ -25,6 +26,7 @@ const snapshot: Snapshot = {
   ],
   issues: [],
   unread: {},
+  inbox: { items: [], messages: [] },
   seq: 10,
 };
 
@@ -173,7 +175,6 @@ describe("present", () => {
       created(14, msg("b4", { channelId: "c2", parentId: "b1" })),
     );
     expect(s.unread).toEqual({ c2: { count: 2, mentions: 1 } });
-    expect(selectAttention(s)).toBe(1);
     const read = present(s, { type: "event", seq: 15, event: { type: "channel.read", channelId: "c2" } });
     expect(read.unread).toEqual({});
   });
@@ -190,6 +191,67 @@ describe("present", () => {
     const s3 = present(s2, { type: "send.failed", clientId: "p1", error: "nope" });
     expect(s3.outbox[0]).toMatchObject({ state: "failed", error: "nope" });
     expect(present(s3, { type: "send.discarded", clientId: "p1" }).outbox).toEqual([]);
+  });
+});
+
+describe("inbox", () => {
+  const item = (over: Partial<InboxItem> = {}): InboxItem => ({
+    id: "i1",
+    version: 1,
+    state: "unread",
+    at: 100,
+    actorId: other.id,
+    channelId: "c2",
+    threadId: null,
+    cause: { kind: "message", reason: "mention", messageId: "b1" },
+    ...over,
+  });
+  const got = (seq: number, i: InboxItem): Proposal => ({ type: "event", seq, event: { type: "inbox.updated", item: i } });
+  const mark = (id: string, state: InboxItem["state"], at = 100): Proposal => ({
+    type: "change.queued",
+    id,
+    change: { kind: "update-inbox", itemId: "i1", at, state },
+  });
+  const reads = (s: State) => nextActions(s).filter((e) => e.kind === "read-item");
+  const c2Page: Proposal = { type: "page", channelId: "c2", page: { messages: [], hasMore: false }, older: false };
+
+  it("starts from the snapshot, with the messages it refers to", () => {
+    const s = run({ type: "snapshot", snapshot: { ...snapshot, inbox: { items: [item()], messages: [msg("b1")] } } });
+    expect(selectInbox(s)).toEqual([item()]);
+    expect(s.messages.b1).toEqual(msg("b1"));
+  });
+
+  it("lists the latest activity first and counts what's unread", () => {
+    const s = run(...ready, got(11, item({ id: "i2", at: 200, state: "read" })), got(12, item()), got(13, item({ id: "i3", at: 300 })));
+    expect(selectInbox(s).map((i) => i.id)).toEqual(["i3", "i2", "i1"]);
+    expect(selectInboxUnread(s)).toBe(2);
+  });
+
+  it("hides a done item at once, and undoing brings it back", () => {
+    const done = run(...ready, got(11, item()), mark("x1", "done"));
+    expect(selectInbox(done)).toEqual([]);
+    expect(selectInbox(present(done, mark("x2", "read")))).toMatchObject([{ state: "read" }]);
+  });
+
+  it("shows newer activity even while a done is unconfirmed", () => {
+    const s = run(...ready, got(11, item()), mark("x1", "done"), got(12, item({ version: 2, at: 101 })));
+    expect(selectInbox(s)).toMatchObject([{ state: "unread", at: 101 }]);
+  });
+
+  it("reads an item when what it's about is on screen", () => {
+    const s = run(...ready, got(11, item()));
+    expect(reads(s)).toEqual([]);
+    const opened = [{ type: "channel.opened", channelId: "c2" }, c2Page] satisfies Proposal[];
+    const looking = opened.reduce(present, s);
+    expect(reads(looking)).toEqual([{ kind: "read-item", itemId: "i1", at: 100 }]);
+    expect(reads(present(looking, { type: "focus", focused: false }))).toEqual([]);
+  });
+
+  it("reads a thread item only once its thread is open", () => {
+    const s = run(...ready, got(11, item({ channelId: "c1", threadId: "a1" })));
+    expect(reads(s)).toEqual([]);
+    const open = [{ type: "thread.opened", parentId: "a1" }, { type: "thread", parentId: "a1", messages: [] }] satisfies Proposal[];
+    expect(reads(open.reduce(present, s))).toHaveLength(1);
   });
 });
 

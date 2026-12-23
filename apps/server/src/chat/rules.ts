@@ -1,5 +1,6 @@
 /** Pure chat decisions. */
 import { ISSUE_PREFIX, type Message, type MessagePage } from "@kaisha/protocol";
+import type { InboxEntry } from "../inbox";
 
 /** Why `parent` can't take a reply in `channelId`, or null if it can. */
 export function replyProblem(parent: Message | null, channelId: string): string | null {
@@ -33,7 +34,7 @@ export function ftsQuery(input: string): string | null {
   return words.map((w, i) => (i === words.length - 1 ? `"${w}"*` : `"${w}"`)).join(" ");
 }
 
-/** Who gets a notification: watchers, people mentioned, and people in the thread. Never the author. */
+/** Who gets a notification and an inbox item: watchers, people mentioned, and people in the thread. Never the author. */
 export function notifyTargets(input: {
   message: Message;
   members: readonly string[] | null;
@@ -46,6 +47,22 @@ export function notifyTargets(input: {
 }
 
 export type Place = Readonly<{ id: string; kind: "channel" | "dm" | "issue"; name: string }>;
+
+/** How a new message shows up in the inbox of `userId`, one of its `notifyTargets`. */
+export function inboxEntry(message: Message, place: Place, userId: string): InboxEntry {
+  const mentioned = message.mentions.includes(userId);
+  // Conversations and issues are one item each. In channels, each thread or mention is its own.
+  const whole = place.kind === "issue" || (place.kind === "dm" && !message.parentId);
+  const reason = whole && place.kind === "dm" ? "dm" : mentioned ? "mention" : place.kind === "issue" ? "comment" : "reply";
+  return {
+    userId,
+    subject: whole ? place.id : (message.parentId ?? message.id),
+    actorId: message.authorId,
+    channelId: message.channelId,
+    threadId: place.kind === "issue" ? null : message.parentId, // issue discussions have no threads
+    cause: { kind: "message", reason, messageId: message.id },
+  };
+}
 
 export const issueNumberOf = (place: Place): string => place.name.replace("issue:", "");
 

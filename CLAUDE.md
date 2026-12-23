@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, chat, issues, push, sync (+ inbox, email later)
+apps/server         vertical slices: auth, chat, issues, inbox, push, sync (+ email later)
 apps/web            React UI that renders from the client's state
 ```
 
@@ -72,6 +72,11 @@ transaction and broadcasts `{ seq, event }`. Clients track the last applied
   a value rather than toggling it, so repeating one is safe.
 
 Issue comments are chat messages in a channel of kind `issue`.
+
+The inbox holds one item per conversation, thread, mention or issue. Whoever
+gets a notification gets an item: slices call `deliver` in the transaction that
+writes the activity. An item's `at` identifies what the user had seen, so
+marking it done never hides something newer.
 
 ## Commands
 

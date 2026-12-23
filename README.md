@@ -6,11 +6,12 @@ Early days. We're building it for our own team first.
 
 **Working now**
 
+- Inbox: one list of the messages, mentions, replies and issues that need you
 - Chat: channels, direct messages, threads, mentions, reactions, files, search and phone notifications
 - Issues: list and board, comments, labels, and turning a message into an issue
 - Works through dropped connections, and on phones as a home-screen app
 
-**Next:** one inbox for everything that needs you, then email.
+**Next:** email, in the same inbox.
 
 ## Run it locally
 

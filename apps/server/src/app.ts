@@ -1,8 +1,9 @@
 import type { Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { authRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
-import { chatRoutes, fileRoutes, listChannels, unreadFor, type ChatDeps } from "./chat";
+import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { HttpError } from "./http";
+import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
 import { pushRoutes } from "./push";
 import { currentSeq } from "./sync";
@@ -24,18 +25,25 @@ export function createApp(deps: AppDeps) {
 
   app.use("/api/*", requireUser(db));
   app.route("/api/me", meRoutes(deps));
-  app.get("/api/snapshot", (c) =>
-    c.json<Snapshot>({
-      me: c.get("user"),
+  app.get("/api/snapshot", (c) => {
+    const me = c.get("user");
+    const items = openItems(db, me.id);
+    return c.json<Snapshot>({
+      me,
       users: listUsers(db),
-      channels: listChannels(db, c.get("user").id),
+      channels: listChannels(db, me.id),
       issues: listIssues(db),
-      unread: unreadFor(db, c.get("user").id),
+      unread: unreadFor(db, me.id),
+      inbox: {
+        items,
+        messages: messagesById(db, items.flatMap((i) => (i.cause.kind === "message" ? [i.cause.messageId] : []))),
+      },
       seq: currentSeq(db),
-    }),
-  );
+    });
+  });
   app.route("/api/files", fileRoutes(deps));
   app.route("/api/issues", issueRoutes(deps));
+  app.route("/api/inbox", inboxRoutes(deps));
   app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

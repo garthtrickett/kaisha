@@ -207,7 +207,10 @@ describe("direct messages", () => {
     const pair = [idOf("alice"), idOf("bob")].sort();
     const dmEvents = recorded.filter((r) => JSON.stringify(r.frame).includes(dm));
     expect(dmEvents.length).toBeGreaterThan(1);
-    for (const r of dmEvents) expect([...r.audience!].sort()).toEqual(pair);
+    for (const r of dmEvents) {
+      if (r.frame.type === "event" && r.frame.event.type === "inbox.updated") expect(r.audience).toEqual([idOf("bob")]);
+      else expect([...r.audience!].sort()).toEqual(pair);
+    }
     expect(notified.map((n) => n.to)).toEqual([[idOf("bob")]]);
   });
 

@@ -93,6 +93,32 @@ export type Issue = z.infer<typeof Issue>;
 export const Unread = z.object({ count: z.number(), mentions: z.number() });
 export type Unread = z.infer<typeof Unread>;
 
+export const InboxState = z.enum(["unread", "read", "done"]);
+export type InboxState = z.infer<typeof InboxState>;
+
+/** Something that needs someone: one per conversation, thread, mention or issue. New activity reopens it. */
+export const InboxItem = z.object({
+  id: z.string(),
+  version: z.number(),
+  state: InboxState,
+  /** When the latest activity happened. Grows with each one, so it also identifies what the user has seen. */
+  at: z.number(),
+  /** Whose activity it was. */
+  actorId: z.string(),
+  /** The channel, direct conversation or issue discussion it's in. */
+  channelId: z.string(),
+  threadId: z.string().nullable(),
+  cause: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("message"),
+      reason: z.enum(["dm", "mention", "reply", "comment"]),
+      messageId: z.string(),
+    }),
+    z.object({ kind: z.literal("assigned") }),
+  ]),
+});
+export type InboxItem = z.infer<typeof InboxItem>;
+
 export const ChannelName = z
   .string()
   .trim()
@@ -166,6 +192,9 @@ export type NewIssue = z.input<typeof CreateIssueRequest>;
 export const UpdateIssueRequest = z.object(issueFields).partial();
 export type IssuePatch = z.infer<typeof UpdateIssueRequest>;
 
+/** Ignored if there has been newer activity than `at`, so nothing unseen gets marked. */
+export const UpdateInboxRequest = z.object({ state: InboxState, at: z.number() });
+
 /** A browser's PushSubscription, as JSON. */
 export const PushSubscriptionRequest = z.object({
   endpoint: z.url({ protocol: /^https$/ }).max(2000),
@@ -179,6 +208,7 @@ export const UserResponse = z.object({ user: User });
 export const ChannelResponse = z.object({ channel: Channel });
 export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
+export const InboxItemResponse = z.object({ item: InboxItem });
 export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
 export const SearchResponse = z.object({ messages: z.array(Message) });
@@ -192,6 +222,10 @@ export const Snapshot = z.object({
   issues: z.array(Issue),
   /** Keyed by channel id; channels with nothing new are left out. */
   unread: z.record(z.string(), Unread),
+  /** What isn't done yet, and the messages it refers to. */
+  inbox: z
+    .object({ items: z.array(InboxItem), messages: z.array(Message) })
+    .default({ items: [], messages: [] }),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -214,6 +248,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("channel.read"), channelId: z.string() }),
   z.object({ type: z.literal("issue.created"), issue: Issue }),
   z.object({ type: z.literal("issue.updated"), issue: Issue }),
+  /** Sent only to the item's owner. */
+  z.object({ type: z.literal("inbox.updated"), item: InboxItem }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 

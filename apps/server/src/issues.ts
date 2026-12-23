@@ -13,8 +13,9 @@ import { insertChannel, setWatchers } from "./chat";
 import { transaction, type Db } from "./db";
 import { HttpError, parseBody } from "./http";
 import { newId } from "./id";
+import { deliver } from "./inbox";
 import type { Notification, Notify } from "./push";
-import { recordEvent, type Broadcaster } from "./sync";
+import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 
 // --- Pure rules ---
 
@@ -23,23 +24,16 @@ export const issueWatchers = (issue: Pick<Issue, "creatorId" | "assigneeId">): r
   ...new Set([issue.creatorId, ...(issue.assigneeId ? [issue.assigneeId] : [])]),
 ];
 
-/** Tell the new assignee, unless they assigned it to themselves. */
-export function assignmentNotice(
-  before: string | null,
-  issue: Issue,
-  actor: User,
-): { to: string; notification: Notification } | null {
-  if (!issue.assigneeId || issue.assigneeId === before || issue.assigneeId === actor.id) return null;
-  return {
-    to: issue.assigneeId,
-    notification: {
-      title: `${actor.name} assigned you ${ISSUE_PREFIX}-${issue.number}`,
-      body: issue.title,
-      url: `/#/i/${issue.number}`,
-      tag: issue.id,
-    },
-  };
-}
+/** Someone newly put on an issue by somebody else, who should be told. */
+export const newAssignee = (before: string | null, issue: Issue, actorId: string): string | null =>
+  issue.assigneeId === before || issue.assigneeId === actorId ? null : issue.assigneeId;
+
+const assignmentNotification = (issue: Issue, actor: User): Notification => ({
+  title: `${actor.name} assigned you ${ISSUE_PREFIX}-${issue.number}`,
+  body: issue.title,
+  url: `/#/i/${issue.number}`,
+  tag: issue.id,
+});
 
 // --- Queries ---
 
@@ -110,9 +104,18 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
     if (assigneeId && !listUsers(db).some((u) => u.id === assigneeId)) throw new HttpError(400, "No such person");
   }
 
-  function announceAssignment(before: string | null, issue: Issue, actor: User): void {
-    const notice = assignmentNotice(before, issue, actor);
-    if (notice) notify([notice.to], notice.notification);
+  /** Inside the transaction that saves `issue`: logs it, and puts it in a new assignee's inbox. */
+  function record(type: "issue.created" | "issue.updated", issue: Issue, assignee: string | null, actor: User) {
+    const saved = recordEvent(db, { type, issue });
+    if (!assignee) return [saved];
+    const { channelId } = issue;
+    const entry = { userId: assignee, subject: channelId, actorId: actor.id, channelId, threadId: null };
+    return [saved, deliver(db, { ...entry, cause: { kind: "assigned" } })];
+  }
+
+  function announce(recorded: readonly Recorded[], issue: Issue, assignee: string | null, actor: User): void {
+    recorded.forEach((r) => live.broadcast(r));
+    if (assignee) notify([assignee], assignmentNotification(issue, actor));
   }
 
   return new Hono<AuthedEnv>()
@@ -120,7 +123,7 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
       const req = await parseBody(c, CreateIssueRequest);
       checkAssignee(req);
       const me = c.get("user");
-      const { issue, recorded } = transaction(db, () => {
+      const { issue, assignee, recorded } = transaction(db, () => {
         const { n } = db.prepare("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM issues").get() as { n: number };
         const channel = insertChannel(db, {
           name: `issue:${n}`,
@@ -158,10 +161,10 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
           issue.createdAt,
           issue.updatedAt,
         );
-        return { issue, recorded: recordEvent(db, { type: "issue.created", issue }) };
+        const assignee = newAssignee(null, issue, me.id);
+        return { issue, assignee, recorded: record("issue.created", issue, assignee, me) };
       });
-      live.broadcast(recorded);
-      announceAssignment(null, issue, me);
+      announce(recorded, issue, assignee, me);
       return c.json({ issue }, 201);
     })
 
@@ -171,13 +174,14 @@ export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; n
       const before = getIssue(db, c.req.param("id"));
       if (!before) throw new HttpError(404, "Issue not found");
       const issue: Issue = { ...before, ...patch, version: before.version + 1, updatedAt: Date.now() };
+      const me = c.get("user");
+      const assignee = newAssignee(before.assigneeId, issue, me.id);
       const recorded = transaction(db, () => {
         updateIssue(db, issue);
         setWatchers(db, issue.channelId, issueWatchers(issue));
-        return recordEvent(db, { type: "issue.updated", issue });
+        return record("issue.updated", issue, assignee, me);
       });
-      live.broadcast(recorded);
-      announceAssignment(before.assigneeId, issue, c.get("user"));
+      announce(recorded, issue, assignee, me);
       return c.json({ issue });
     });
 }

@@ -150,6 +150,13 @@ export function getMessage(db: Db, id: string): Message | null {
   return row ? toMessage(row) : null;
 }
 
+export function messagesById(db: Db, ids: readonly string[]): Message[] {
+  const rows = db
+    .prepare(`${MESSAGE_SELECT} WHERE m.id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(ids)) as MessageRow[];
+  return rows.map(toMessage);
+}
+
 export function messageByClientId(db: Db, authorId: string, clientId: string): Message | null {
   const row = db
     .prepare(`${MESSAGE_SELECT} WHERE m.author_id = ? AND m.client_id = ?`)

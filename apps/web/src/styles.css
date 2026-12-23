@@ -184,6 +184,13 @@ time, .edited { color: var(--muted); font-size: 12px; }
 .issue-row.selected { background: var(--bg-side); }
 .issue-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-key, .assignee { font-size: 12px; white-space: nowrap; }
+.inbox-row { position: relative; display: flex; align-items: center; gap: 12px; padding-right: 16px; border-bottom: 1px solid var(--border); }
+.inbox-row.selected { background: var(--bg-side); }
+.inbox-row a { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 10px 0 10px 28px; color: inherit; text-decoration: none; }
+.inbox-title, .inbox-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-row.unread .inbox-title { font-weight: 600; }
+.unread-dot { position: absolute; left: 11px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.inbox-row time { white-space: nowrap; }
 .status { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--muted); }
 .status.backlog { border-style: dotted; }
 .status.in_progress { border-color: #eab308; background: linear-gradient(90deg, #eab308 50%, transparent 50%); }
@@ -245,4 +252,5 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
   /* iOS zooms into any field with smaller text. */
   input, textarea, select { font-size: 16px !important; }
   .issue-row .chip { display: none; }
+  .inbox-row button { padding: 9px 12px; }
 }
