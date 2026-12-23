@@ -54,6 +54,11 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
           "What changed since: pass `?after=<seq>` from the snapshot, then the `seq` this returns. Returns `{ frames, seq }`. A frame of type `reset` means too much was missed, so take a new snapshot. For live updates connect a WebSocket to `/ws?after=<seq>` with the same Authorization header.",
       },
       { route: "GET /api/search", about: "`?q=<words>`. Returns matching `messages` and `mail` conversations." },
+      {
+        route: "GET /api/mentions",
+        about:
+          "Where an issue or a customer is named, newest first: `?of=KAI-1`, or with support access `?of=company:<id>`, `person:<id>` or `request:<id>`. A company includes everyone there and what they asked. Returns `{ mentions }`, each a `message`, an `issue` whose description it is, or a `note` on a request.",
+      },
       { route: "GET /api/me", about: "Who you are, and what you have access to." },
       { route: "POST /api/me", about: "Changes your name.", body: RenameRequest },
     ],
@@ -136,7 +141,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       },
       {
         route: "POST /api/channels/:id/messages",
-        about: "Posts a message. Write `@name` to mention someone, and set `parentId` to reply in a thread.",
+        about: "Posts a message. Write `@name` to mention someone, `KAI-1` to link an issue, and `<company:id>`, `<person:id>` (a contact) or `<request:id>` (a conversation) to link a customer, which people see by name. The same goes for issues and notes, but not for replies to customers. Set `parentId` to reply in a thread.",
         body: SendMessageRequest,
       },
       { route: "POST /api/channels/:id/read", about: "Marks a channel read. No body." },

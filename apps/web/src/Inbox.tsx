@@ -3,6 +3,7 @@ import { ISSUE_PREFIX, wordsOf, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
 import { when } from "./format";
 import { useShortcut } from "./Issues";
+import { readable } from "./mentions";
 import { CODE_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
@@ -38,7 +39,7 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
   const message = s.messages[cause.messageId];
   const preview = message?.deletedAt
     ? "Message deleted"
-    : message ? wordsOf(message) : "";
+    : message ? readable(s, wordsOf(message)) : "";
   if (cause.reason === "dm") return { title: who, preview, url };
   const place = issue
     ? `${ISSUE_PREFIX}-${issue.number} ${issue.title}`

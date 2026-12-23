@@ -1,10 +1,11 @@
-/** Pure text helpers: message markup, @mention completion and issue drafts. */
-import { ISSUE_PREFIX, MENTION, type MailAddress, type MailMessage, type Message, type NewIssue, type User } from "@kaisha/protocol";
+/** Pure text helpers: message markup and issue drafts. */
+import { CUSTOMER_REF, ISSUE_PREFIX, MENTION, type CustomerRef, type MailAddress, type MailMessage, type Message, type NewIssue } from "@kaisha/protocol";
 
 export type Token =
   | { kind: "text" | "code" | "block" | "link"; text: string }
   | { kind: "mention"; text: string; name: string }
-  | { kind: "issue"; text: string; number: number };
+  | { kind: "issue"; text: string; number: number }
+  | { kind: "customer"; text: string; customer: CustomerRef };
 
 const TOKENS = new RegExp(
   [
@@ -12,6 +13,7 @@ const TOKENS = new RegExp(
     "`(?<code>[^`\\n]+)`",
     "(?<link>https?://[^\\s<>\"]*[^\\s<>\".,;:!?)\\]'])",
     `\\b${ISSUE_PREFIX}-(?<issue>\\d+)\\b`,
+    CUSTOMER_REF.source,
     MENTION.source.replace("@(", "@(?<mention>"),
   ].join("|"),
   "gu",
@@ -28,32 +30,17 @@ export function tokenize(body: string): Token[] {
     else if (g.code !== undefined) tokens.push({ kind: "code", text: g.code });
     else if (g.link !== undefined) tokens.push({ kind: "link", text: g.link });
     else if (g.issue !== undefined) tokens.push({ kind: "issue", text: m[0], number: Number(g.issue) });
-    else tokens.push({ kind: "mention", text: m[0], name: g.mention! });
+    else if (g.customer !== undefined) {
+      tokens.push({ kind: "customer", text: m[0], customer: { kind: g.customer as CustomerRef["kind"], id: g.customerId! } });
+    } else tokens.push({ kind: "mention", text: m[0], name: g.mention! });
   }
   if (end < body.length) tokens.push({ kind: "text", text: body.slice(end) });
   return tokens;
 }
 
-/** The @name being typed just before the cursor, if any. */
-export function mentionBeingTyped(text: string, cursor: number): string | null {
-  return /(?:^|[\s(])@([\p{L}\p{N}._-]*)$/u.exec(text.slice(0, cursor))?.[1] ?? null;
-}
-
-export const matchUsers = (users: readonly User[], typed: string): readonly User[] =>
-  users
-    .filter((u) => u.name.toLowerCase().startsWith(typed.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .slice(0, 6);
-
-export function completeMention(text: string, cursor: number, name: string): { text: string; cursor: number } {
-  const start = text.slice(0, cursor).lastIndexOf("@");
-  const before = `${text.slice(0, start)}@${name} `;
-  return { text: before + text.slice(cursor), cursor: before.length };
-}
-
-/** A new issue prefilled from a message, linking back to it. */
-export function issueFromMessage(message: Message): NewIssue {
-  const firstLine = message.body.split("\n")[0]!.trim();
+/** A new issue prefilled from a message, linking back to it. Titles are plain text, so `readable` names what it links to. */
+export function issueFromMessage(message: Message, readable: (text: string) => string): NewIssue {
+  const firstLine = readable(message.body.split("\n")[0]!).trim();
   const title = firstLine.length > 100 ? `${firstLine.slice(0, 99)}…` : firstLine;
   return {
     title,

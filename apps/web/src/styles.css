@@ -171,7 +171,7 @@ audio.player { width: 340px; }
 .composer-box { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .composer-box:focus-within { border-color: var(--accent); }
 .composer-row { display: flex; align-items: flex-end; gap: 2px; padding: 4px 6px; }
-.composer-row textarea { flex: 1; min-width: 0; border: 0; outline: none; background: none; padding: 5px 4px; line-height: 1.4; }
+.composer-row textarea { width: 100%; display: block; border: 0; outline: none; background: none; padding: 5px 4px; line-height: 1.4; }
 .composer-row button { height: 30px; min-width: 30px; }
 .send:enabled { color: var(--accent); }
 .uploads { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 8px 0; }
@@ -182,10 +182,23 @@ audio.player { width: 340px; }
 .recording-time { font-variant-numeric: tabular-nums; }
 .recording-time::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--danger); }
 .suggestions, .search ul { list-style: none; margin: 0; padding: 4px; }
+.mention-area { position: relative; flex: 1; min-width: 0; }
+.mention-area textarea { width: 100%; display: block; }
+.suggestions.above { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 2; }
+.suggestions.below { margin: 4px 0; }
 .suggestions {
-  position: absolute; bottom: 100%; left: 16px; min-width: 200px; z-index: 2;
+  width: min(440px, 100%); max-height: 40dvh; overflow-y: auto;
   background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px #0003;
 }
+.suggestions li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.suggestions li .small { flex: none; }
+.suggestion-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mentioned { margin: 10px 0; }
+.conversation > .mentioned { padding: 0 16px; }
+.mentioned summary { cursor: pointer; }
+.mentioned ul { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.mentioned li { display: grid; }
+.mentioned li a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [role="option"] { padding: 6px 10px; border-radius: 5px; cursor: pointer; }
 [role="option"][aria-selected="true"] { background: var(--bg-hover); }
 
@@ -278,7 +291,7 @@ dialog .mail-form { border: 0; padding: 0; }
 .editable { cursor: text; border-radius: 6px; padding: 4px 6px; margin: 0 -6px 4px; }
 .editable:hover { background: var(--bg-side); }
 .editable p { margin: 0; }
-.editing { width: calc(100% + 12px); margin: 0 -6px 4px; padding: 3px 5px; line-height: 1.45; }
+.mention-area .editing { width: calc(100% + 12px); margin: 0 -6px 4px; padding: 3px 5px; line-height: 1.45; }
 .editing.title { font-size: 20px; font-weight: 700; line-height: 1.3; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .fields input { flex: 1; min-width: 180px; }

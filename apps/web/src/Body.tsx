@@ -1,16 +1,25 @@
-import type { KaishaClient } from "@kaisha/client";
-import { memo } from "react";
+import { selectCustomerName, selectIssue, type KaishaClient, type State } from "@kaisha/client";
+import type { CustomerRef } from "@kaisha/protocol";
+import { memo, useMemo } from "react";
 import { tokenize } from "./format";
-import { issueUrl } from "./route";
+import { companyUrl, issueUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
 
-/** Message and issue text with links, code, @mentions and issue references. */
+const customerUrl = (s: State, { kind, id }: CustomerRef): string =>
+  kind === "request" ? supportUrl(id) : companyUrl(kind === "company" ? id : (s.contacts[id]?.companyId ?? ""));
+
+/** Message and issue text with links, code, @mentions, issues and customers. */
 export const Body = memo(function Body({ client, text }: { client: KaishaClient; text: string }) {
   const names = useSelector(client, (s) => Object.values(s.users).map((u) => u.name.toLowerCase()));
   const myName = useSelector(client, (s) => s.me?.name.toLowerCase());
+  const tokens = useMemo(() => tokenize(text), [text]);
+  /** What the issues and customers in it are called now, by token. */
+  const titles = useSelector(client, (s) =>
+    tokens.map((t) => (t.kind === "issue" ? selectIssue(s, t.number)?.title : t.kind === "customer" ? selectCustomerName(s, t.customer) : null)),
+  );
   return (
     <div className="body">
-      {tokenize(text).map((t, i) => {
+      {tokens.map((t, i) => {
         switch (t.kind) {
           case "text":
             return t.text;
@@ -27,7 +36,14 @@ export const Body = memo(function Body({ client, text }: { client: KaishaClient;
           case "issue":
             return (
               <a key={i} href={issueUrl(t.number)}>
-                {t.text}
+                {t.text} {titles[i]}
+              </a>
+            );
+          case "customer":
+            if (!titles[i]) return t.text;
+            return (
+              <a key={i} className="mention" href={customerUrl(client.getState(), t.customer)}>
+                {titles[i]}
               </a>
             );
           case "mention": {

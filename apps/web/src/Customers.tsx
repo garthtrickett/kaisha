@@ -1,12 +1,19 @@
 import type { KaishaClient } from "@kaisha/client";
 import type { Contact } from "@kaisha/protocol";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MentionedIn } from "./MentionedIn";
 import { useSelector } from "./useSelector";
 
 /** Companies and their people, who can ask for help on the support page. */
-export function CustomersPage({ client }: { client: KaishaClient }) {
+export function CustomersPage({ client, companyId }: { client: KaishaClient; companyId: string | null }) {
   const companies = useSelector(client, (s) => Object.values(s.companies).sort((a, b) => a.name.localeCompare(b.name)));
   const contacts = useSelector(client, (s) => Object.values(s.contacts).sort((a, b) => a.name.localeCompare(b.name)));
+  /** Whose mentions are shown: the company a link led to, or one picked here. */
+  const [opened, setOpened] = useState(companyId);
+  useEffect(() => {
+    setOpened(companyId);
+    if (companyId) document.getElementById(`company-${companyId}`)?.scrollIntoView({ block: "center" });
+  }, [companyId]);
   /** The company a new person is being added to; empty for a new company. */
   const [adding, setAdding] = useState<string | null>(null);
   const [editing, setEditing] = useState<Contact | null>(null);
@@ -31,9 +38,12 @@ export function CustomersPage({ client }: { client: KaishaClient }) {
           <div className="muted empty">Add a company and someone who works there. They can then ask you for help.</div>
         )}
         {companies.map((c) => (
-          <section key={c.id} className="company">
+          <section key={c.id} id={`company-${c.id}`} className="company">
             <div className="row">
               <h2 className="grow">{c.name}</h2>
+              <button aria-expanded={opened === c.id} onClick={() => setOpened(opened === c.id ? null : c.id)}>
+                Mentions
+              </button>
               <button onClick={() => rename(c.id, c.name)}>Rename</button>
               <button onClick={() => setAdding(c.name)}>Add person</button>
             </div>
@@ -42,6 +52,7 @@ export function CustomersPage({ client }: { client: KaishaClient }) {
               .map((p) => (
                 <ContactRow key={p.id} client={client} contact={p} onEdit={() => setEditing(p)} />
               ))}
+            {opened === c.id && <MentionedIn client={client} of={`company:${c.id}`} none={`Nobody has mentioned ${c.name} yet. Write @ and its name to do so.`} />}
           </section>
         ))}
         <p className="muted empty small">

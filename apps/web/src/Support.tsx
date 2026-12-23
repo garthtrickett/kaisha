@@ -6,12 +6,15 @@ import {
   type KaishaClient,
   type PendingAnswer,
 } from "@kaisha/client";
-import { MAX_MESSAGE_LENGTH, type Attachment, type Conversation, type NewIssue, type SupportMessage } from "@kaisha/protocol";
+import { MAX_MESSAGE_LENGTH, refTo, type Attachment, type Conversation, type NewIssue, type SupportMessage } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AgentTag } from "./AgentTag";
 import { Attached } from "./Attached";
 import { Body } from "./Body";
 import { dayAndTime, when } from "./format";
+import { MentionArea } from "./MentionArea";
+import { MentionedIn } from "./MentionedIn";
+import { toStored } from "./mentions";
 import { RecordButton } from "./RecordButton";
 import { CUSTOMERS_URL, SUPPORT_URL, supportUrl } from "./route";
 import { AttachButton, UploadList, useUploads } from "./Uploads";
@@ -94,7 +97,7 @@ export function ConversationPage({
     conversation &&
     onMakeIssue({
       title: conversation.subject,
-      description: `From ${title}: ${location.origin}/${supportUrl(id)}`,
+      description: `From ${refTo({ kind: "person", id: conversation.contactId })}: ${refTo({ kind: "request", id })}`,
     });
   return (
     <main className="pane">
@@ -117,6 +120,7 @@ export function ConversationPage({
       ) : (
         <>
           <div className="scroll conversation">
+            <MentionedIn client={client} of={`request:${id}`} />
             {!loaded && <div className="muted empty">Loading…</div>}
             {messages.map((m) => (
               <SupportRow key={m.clientId} client={client} message={m} customer={contact.name} />
@@ -197,9 +201,9 @@ function AnswerBox({
 }) {
   const { id, draft } = conversation;
   const drafter = useSelector(client, (s) => s.users[draft?.authorId ?? ""]?.name ?? "Someone");
+  const form = useRef<HTMLFormElement>(null);
   /** The text being written started as the draft, so sending it settles the draft. */
   const [editing, setEditing] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [text, setTextState] = useState(() => drafts.get(id) ?? "");
   const setText = (value: string) => {
@@ -211,7 +215,7 @@ function AnswerBox({
   const canSend = !isUploading && (text.trim() !== "" || attachments.length > 0);
   const send = () => {
     if (!canSend) return;
-    client.answer(id, kind, text, kind === "reply" && editing && draft !== null, attachments);
+    client.answer(id, kind, kind === "note" ? toStored(client.getState(), text) : text, kind === "reply" && editing && draft !== null, attachments);
     clear();
     setEditing(false);
     setText("");
@@ -226,10 +230,11 @@ function AnswerBox({
     setKind("reply");
     setText(draft.body);
     setEditing(true);
-    input.current?.focus();
+    form.current?.querySelector("textarea")?.focus();
   };
   return (
     <form
+      ref={form}
       className={`answer ${kind}`}
       onSubmit={(e) => {
         e.preventDefault();
@@ -262,14 +267,16 @@ function AnswerBox({
         </div>
       )}
       <UploadList uploads={uploads} onRemove={remove} />
-      <textarea
-        ref={input}
+      <MentionArea
+        client={client}
+        suggest={kind === "note"}
+        list="above"
         aria-label={kind === "note" ? "Note" : "Reply"}
         placeholder={placeholder}
         rows={3}
         maxLength={MAX_MESSAGE_LENGTH}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onText={setText}
         onPaste={(e) => {
           if (!e.clipboardData.files.length) return;
           e.preventDefault();

@@ -3,27 +3,29 @@
  * way state changes), selectors (what views read) and `nextActions` (effects
  * the shell should run for a given state). No I/O in this file.
  */
-import type {
-  Attachment,
-  Channel,
-  CodeChange,
-  CodeRepo,
-  Company,
-  Contact,
-  Conversation,
-  ConversationStatus,
-  InboxItem,
-  InboxState,
-  Issue,
-  IssuePatch,
-  MailMessage,
-  Message,
-  MessagePage,
-  ServerEvent,
-  Snapshot,
-  SupportMessage,
-  Unread,
-  User,
+import {
+  customerName,
+  type Attachment,
+  type Channel,
+  type CodeChange,
+  type CodeRepo,
+  type Company,
+  type Contact,
+  type Conversation,
+  type ConversationStatus,
+  type CustomerRef,
+  type InboxItem,
+  type InboxState,
+  type Issue,
+  type IssuePatch,
+  type MailMessage,
+  type Message,
+  type MessagePage,
+  type ServerEvent,
+  type Snapshot,
+  type SupportMessage,
+  type Unread,
+  type User,
 } from "@kaisha/protocol";
 
 export type Status = "loading" | "signed-out" | "connecting" | "online" | "offline";
@@ -721,6 +723,10 @@ export const selectSupportMessages = (s: State, id: string): readonly (SupportMe
     .sort((a, b) => (a.id < b.id ? -1 : 1)),
   ...s.outbox.filter((p) => "conversationId" in p).filter((p) => p.conversationId === id),
 ];
+
+/** What a customer named in text is called. */
+export const selectCustomerName = (s: State, ref: CustomerRef): string | null =>
+  customerName(ref, { company: (id) => s.companies[id], contact: (id) => s.contacts[id], conversation: (id) => s.conversations[id] });
 
 /** "Jo, Acme" */
 export function contactTitle(s: State, contactId: string): string {

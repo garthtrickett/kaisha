@@ -1,10 +1,9 @@
-import type { MailMessage, User } from "@kaisha/protocol";
+import type { MailMessage } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
-import { completeMention, emailPage, issueFromMessage, matchUsers, mentionBeingTyped, replyRecipients, tokenize } from "../src/format";
-import { channelUrl, issueUrl, parseRoute } from "../src/route";
+import { emailPage, issueFromMessage, replyRecipients, tokenize } from "../src/format";
+import { channelUrl, companyUrl, issueUrl, parseRoute } from "../src/route";
 
 const kinds = (body: string) => tokenize(body).map((t) => `${t.kind}:${t.text}`);
-const user = (name: string): User => ({ id: name, name, createdAt: 0 });
 
 describe("tokenize", () => {
   it("finds links, code, mentions and issues", () => {
@@ -29,6 +28,17 @@ describe("tokenize", () => {
     expect(kinds("javascript:alert(1)")).toEqual(["text:javascript:alert(1)"]);
   });
 
+  it("finds customers, with or without a name", () => {
+    expect(tokenize("ask <person:p1> of <company:c1|Acme>, <b:x>")).toEqual([
+      { kind: "text", text: "ask " },
+      { kind: "customer", text: "<person:p1>", customer: { kind: "person", id: "p1" } },
+      { kind: "text", text: " of " },
+      { kind: "customer", text: "<company:c1|Acme>", customer: { kind: "company", id: "c1" } },
+      { kind: "text", text: ", <b:x>" },
+    ]);
+    expect(kinds("`<company:c1>`")).toEqual(["code:<company:c1>"]);
+  });
+
   it("loses no text", () => {
     const body = "a `b` c\n```x```  @d KAI-1 https://e.test!";
     const lengths = tokenize(body).reduce((n, t) => n + t.text.length, 0);
@@ -36,29 +46,15 @@ describe("tokenize", () => {
   });
 });
 
-describe("mention completion", () => {
-  it("knows when a name is being typed", () => {
-    expect(mentionBeingTyped("hey @bo", 7)).toBe("bo");
-    expect(mentionBeingTyped("@", 1)).toBe("");
-    expect(mentionBeingTyped("jo@bo", 5)).toBeNull();
-    expect(mentionBeingTyped("@bob hi", 7)).toBeNull();
-  });
-
-  it("completes in the middle of a message", () => {
-    expect(completeMention("hey @bo there", 7, "bob")).toEqual({ text: "hey @bob  there", cursor: 9 });
-    expect(matchUsers([user("Bob"), user("alice"), user("bo")], "b").map((u) => u.name)).toEqual(["bo", "Bob"]);
-  });
-});
-
 describe("issueFromMessage", () => {
   const message = { id: "m1", channelId: "c1", body: "Login is broken\nSteps: …" } as Parameters<typeof issueFromMessage>[0];
   it("uses the first line as the title and links back", () => {
-    expect(issueFromMessage(message)).toEqual({
+    expect(issueFromMessage(message, String)).toEqual({
       title: "Login is broken",
       description: "Login is broken\nSteps: …",
       source: { channelId: "c1", messageId: "m1" },
     });
-    expect(issueFromMessage({ ...message, body: "short" }).description).toBe("");
+    expect(issueFromMessage({ ...message, body: "short" }, String).description).toBe("");
   });
 });
 
@@ -66,6 +62,7 @@ describe("routes", () => {
   it("round-trips links", () => {
     expect(parseRoute(channelUrl("c1", "m1"))).toEqual({ page: "channel", channelId: "c1", messageId: "m1" });
     expect(parseRoute(issueUrl(12))).toEqual({ page: "issue", number: 12, messageId: null });
+    expect(parseRoute(companyUrl("a1"))).toEqual({ page: "customers", companyId: "a1" });
     expect(parseRoute("#/i/x")).toEqual({ page: "home" });
     expect(parseRoute("")).toEqual({ page: "home" });
   });

@@ -21,6 +21,7 @@ import {
   IssueResponse,
   MailThreadResponse,
   MailThreadsResponse,
+  MentionsResponse,
   MessagePage,
   MessageResponse,
   NewKeyResponse,
@@ -43,6 +44,7 @@ import {
   type Issue,
   type IssuePatch,
   type MailMessage,
+  type NamedIn,
   type NewCustomer,
   type NewIssue,
   type OutgoingMail,
@@ -455,6 +457,11 @@ export class KaishaClient {
 
   search(query: string): Promise<SearchResponse> {
     return this.api(`/api/search?q=${enc(query)}`, SearchResponse);
+  }
+
+  /** Where an issue ("KAI-1") or a customer ("company:<id>") is named, newest first. */
+  async mentionsOf(of: string): Promise<readonly NamedIn[]> {
+    return (await this.api(`/api/mentions?of=${enc(of)}`, MentionsResponse)).mentions;
   }
 
   /** Email conversations, newest first, from before `before` if given. */

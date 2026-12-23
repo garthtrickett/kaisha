@@ -17,6 +17,7 @@ import {
   IssueResponse,
   IssueStatus,
   MAX_MESSAGE_LENGTH,
+  MentionsResponse,
   MessagePage,
   MessageResponse,
   SearchResponse,
@@ -30,9 +31,12 @@ import {
   type InboxItem,
   type Issue,
   type Message,
+  type NamedIn,
   type SupportMessage,
   type User,
   describeFile,
+  forAgent,
+  refTo,
 } from "@kaisha/protocol";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
@@ -112,7 +116,7 @@ const issueLine = (s: Snapshot, i: Issue): string =>
 function messageLine(s: Snapshot, m: Message): string {
   const files = m.attachments.map((a) => ` ${describeFile(a)}`).join("");
   const replies = m.replyCount ? `, ${m.replyCount} ${m.replyCount === 1 ? "reply" : "replies"}` : "";
-  return `[${time(m.createdAt)}] ${nameOf(s, m.authorId)}: ${m.deletedAt ? "(deleted)" : m.body}${files} (id ${m.id}${replies})`;
+  return `[${time(m.createdAt)}] ${nameOf(s, m.authorId)}: ${m.deletedAt ? "(deleted)" : forAgent(s, m.body)}${files} (id ${m.id}${replies})`;
 }
 
 /** Landed, in a repository that says what's live, and not part of that. */
@@ -154,7 +158,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   const message = s.inbox.messages.find((m) => m.id === cause.messageId);
   // A mention in a channel is answered in a thread under it.
   const thread = item.threadId ?? (place.startsWith("#") ? cause.messageId : null);
-  return `${nameOf(s, item.actorId)} in ${place}${thread ? `, thread ${thread}` : ""}: ${message?.body ?? ""} ${end}`;
+  return `${nameOf(s, item.actorId)} in ${place}${thread ? `, thread ${thread}` : ""}: ${forAgent(s, message?.body ?? "")} ${end}`;
 }
 
 function customerOf(s: Snapshot, contactId: string): string {
@@ -169,7 +173,26 @@ function requestLine(s: Snapshot, r: Conversation): string {
 
 function supportLine(s: Snapshot, r: Conversation, m: SupportMessage): string {
   const who = m.kind === "customer" ? `CUSTOMER ${customerOf(s, r.contactId)}` : `${m.kind === "note" ? "TEAM NOTE" : "REPLY"} by ${nameOf(s, m.authorId)}`;
-  return `[${time(m.createdAt)}] ${who}: ${[m.body, ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`;
+  return `[${time(m.createdAt)}] ${who}: ${[forAgent(s, m.body), ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`;
+}
+
+/** Companies with the people there, each as it's written in text. */
+const customersText = (s: Snapshot): string =>
+  listOr(
+    [...s.companies]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((c) => [
+        forAgent(s, refTo({ kind: "company", id: c.id })),
+        ...s.contacts.filter((p) => p.companyId === c.id).map((p) => `- ${forAgent(s, refTo({ kind: "person", id: p.id }))} ${p.email}`),
+      ]),
+    "None yet.",
+  );
+
+function namedLine(s: Snapshot, m: NamedIn): string {
+  if (m.kind === "issue") return `Description of ${issueLine(s, m.issue)}`;
+  if (m.kind === "message") return `${placeOf(s, m.message.channelId)}${m.message.parentId ? `, thread ${m.message.parentId}` : ""} ${messageLine(s, m.message)}`;
+  const request = s.conversations.find((r) => r.id === m.note.conversationId);
+  return `On request ${m.note.conversationId}${request ? ` ${supportLine(s, request, m.note)}` : ""}`;
 }
 
 /** Issues with every word in their title, description or labels. */
@@ -194,6 +217,8 @@ const instructions = (s: Snapshot, access: AgentAccess): string => {
 Use it when they mention Kaisha, an issue like ${ISSUE_PREFIX}-1, their issues, or telling the team something. Before opening an issue, search for one that's already there. When you work on an issue, set it to in_progress, and when it's finished set it to done with a comment saying what was done. Don't post in channels unless asked: everyone sees it.
 
 Work on short branches that land on the main branch within a day. To start an issue: assign it to yourself, then \`git fetch origin && git switch -c kai-7 origin/main\` (in a worktree if others use that checkout). Name the branch kai-7 and nothing more, as the title may be private. Push early: that sets it to in_progress, and get_issue shows the branch and its test results. When the work is done and pushed, land_branch puts it on the main branch and finishes the issue. If a main branch is broken, fixing it comes before anything else there. Never merge or push to the main branch yourself for an issue. If the repository isn't connected to Kaisha, do these steps in git and update the issue by hand.
+
+${access.support === "none" ? "In text, <company:id>, <person:id> and <request:id> stand for customers, which you have no access to. Leave them as they are." : "In text for the team, customers are written as <company:id>, <person:id> and <request:id>, and people see their name. You get the name after a |. list_customers and list_requests have the ids. Never write one in a reply to a customer."}
 ${access.support === "none" ? "" : `
 Customers' requests for help are here too. You draft replies and a person sends them. Say only what you know to be true, and don't promise dates or features. Leave patients' details out of everything you write.
 `}
@@ -292,7 +317,7 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
       const opened = `Opened by ${nameOf(s, found.creatorId)} on ${time(found.createdAt)}, last changed ${time(found.updatedAt)}`;
       const code = s.code.filter((c) => c.issues.includes(found.number));
       const comments = listOr(messages.map((m) => messageLine(s, m)), "None.");
-      return say(`${saved(found)}\n${opened}\n\n${found.description || "(no description)"}${code.length ? `\n\nCode:\n${code.map((c) => codeLine(s, c)).join("\n")}` : ""}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
+      return say(`${saved(found)}\n${opened}\n\n${forAgent(s, found.description) || "(no description)"}${code.length ? `\n\nCode:\n${code.map((c) => codeLine(s, c)).join("\n")}` : ""}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
     },
   );
 
@@ -385,6 +410,20 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
       const { messages } = await call(`/api/search?q=${encodeURIComponent(query)}`, SearchResponse);
       const found = messages.map((m) => `${placeOf(s, m.channelId)}${m.parentId ? `, thread ${m.parentId}` : ""} ${messageLine(s, m)}`);
       return say(`Issues:\n${listed(s, matching(s.issues, query))}\n\nMessages:\n${listOr(found, "None.")}`);
+    },
+  );
+
+  server.registerTool(
+    "find_mentions",
+    {
+      description: "Where an issue or a customer is named: in messages, comments, issues' descriptions and notes on requests. The latest 50, newest first.",
+      inputSchema: z.object({ of: z.string().describe(`Like ${ISSUE_PREFIX}-1, or <company:id>, <person:id> or <request:id>. A company includes its people and their requests`) }),
+      annotations: READS,
+    },
+    async ({ of }) => {
+      const wanted = of.trim().replace(/^<|(\|.*)?>$/g, "");
+      const { mentions } = await call(`/api/mentions?of=${encodeURIComponent(wanted)}`, MentionsResponse);
+      return say(listOr(mentions.map((m) => namedLine(s, m)), "Nowhere."));
     },
   );
 
@@ -482,6 +521,12 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
 function addSupportTools(server: McpServer, s: Snapshot, call: ReturnType<typeof caller>, appUrl: string): void {
   const requestId = z.string().describe("A request's id, from list_requests");
   const path = (r: Conversation, rest: string) => `/api/customers/conversations/${r.id}/${rest}`;
+
+  server.registerTool(
+    "list_customers",
+    { description: "Customers' companies and the people there.", annotations: READS },
+    () => say(customersText(s)),
+  );
 
   server.registerTool(
     "list_requests",

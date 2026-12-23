@@ -19,6 +19,7 @@ import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import { deliver } from "../inbox";
 import type { Notification, Notify } from "../push";
+import { customerIdsNamed, withCustomerNames } from "../support";
 import { recordEvent, type Broadcaster } from "../sync";
 import {
   changeMessage,
@@ -186,7 +187,7 @@ export function chatRoutes({ db, live, notify, filesDir, onMessage }: ChatDeps) 
       // The parent's reply count changed; `message` is already stored, so this only announces it.
       if (parentId) changeMessage(db, live, channel, parentId, () => {});
 
-      const notification = notificationFor(message, author.name, channel);
+      const notification = notificationFor(message, author.name, channel, (text) => withCustomerNames(db, text));
       notify(targets, notification);
       onMessage(message, notification, targets);
       return c.json({ message }, 201);
@@ -247,7 +248,7 @@ export function chatRoutes({ db, live, notify, filesDir, onMessage }: ChatDeps) 
     )
 
     .get("/search", (c) => {
-      const query = ftsQuery(c.req.query("q") ?? "");
+      const query = ftsQuery(c.req.query("q") ?? "", (word) => (c.get("support") === "none" ? [] : customerIdsNamed(db, word)));
       const me = c.get("user").id;
       const mailUserId = c.get("mailUserId");
       return c.json<SearchResponse>(
