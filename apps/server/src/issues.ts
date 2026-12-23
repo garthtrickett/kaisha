@@ -8,7 +8,7 @@ import {
   type User,
 } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { listUsers, type AuthedEnv } from "./auth";
+import { activeUsers, type AuthedEnv } from "./auth";
 import { insertChannel, setWatchers } from "./chat";
 import { transaction, type Db } from "./db";
 import { HttpError, parseBody } from "./http";
@@ -101,7 +101,7 @@ function updateIssue(db: Db, issue: Issue): void {
 
 export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; notify: Notify }) {
   function checkAssignee({ assigneeId }: IssuePatch): void {
-    if (assigneeId && !listUsers(db).some((u) => u.id === assigneeId)) throw new HttpError(400, "No such person");
+    if (assigneeId && !activeUsers(db).some((u) => u.id === assigneeId)) throw new HttpError(400, "No such person");
   }
 
   /** Inside the transaction that saves `issue`: logs it, and puts it in a new assignee's inbox. */

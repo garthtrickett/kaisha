@@ -1,6 +1,10 @@
-import type { EventsResponse, Snapshot } from "@kaisha/protocol";
+import { setTimeout as sleep } from "node:timers/promises";
+import { SESSION_COOKIE, type EventsResponse, type Inbox, type Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { authRoutes, keyRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
+import { getCookie } from "hono/cookie";
+import { requireUser, signedIn, viewerFor } from "./access";
+import { agentRoutes } from "./agents";
+import { authRoutes, listUsers, meRoutes, type AuthDeps, type AuthedEnv, type Viewer } from "./auth";
 import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
 import { HttpError } from "./http";
@@ -10,6 +14,9 @@ import { pushRoutes } from "./push";
 import { portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
 import { apiReference } from "./reference";
 import { backlog, currentSeq } from "./sync";
+
+/** Under a minute, so nothing in between gives up on the connection first. */
+const MAX_WAIT_S = 50;
 
 export type AppDeps = AuthDeps & ChatDeps & SupportDeps & { mail: MailGateway };
 
@@ -31,27 +38,44 @@ export function createApp(deps: AppDeps) {
 
   app.use("/api/*", requireUser(db));
   app.route("/api/me", meRoutes(deps));
-  app.route("/api/keys", keyRoutes(deps));
+  app.route("/api/agents", agentRoutes(deps));
   app.get("/api/events", (c) => {
     const after = Number(c.req.query("after"));
-    if (!c.req.query("after") || !Number.isSafeInteger(after) || after < 0) throw new HttpError(400, "Pass ?after=<seq>, starting with the snapshot's seq");
-    return c.json<EventsResponse>({ frames: [...backlog(db, after, c.get("user").id)], seq: currentSeq(db) });
+    if (!c.req.query("after") || !Number.isSafeInteger(after) || after < 0) {
+      throw new HttpError(400, "Pass ?after=<seq>, starting with the snapshot's seq");
+    }
+    return c.json<EventsResponse>({ frames: [...backlog(db, after, c.var)], seq: currentSeq(db) });
+  });
+
+  const inboxFor = (viewer: Viewer): Inbox => {
+    const items = openItems(db, viewer.user.id).filter((i) => viewer.support || i.cause.kind !== "support");
+    const messageIds = items.flatMap((i) => (i.cause.kind === "message" ? [i.cause.messageId] : []));
+    return { items, messages: messagesById(db, messageIds) };
+  };
+  /** With `?wait=<seconds>` it answers as soon as something is unread, so an agent can sleep until it's needed. */
+  app.get("/api/inbox", async (c) => {
+    const until = Date.now() + Math.min(MAX_WAIT_S, Number(c.req.query("wait")) || 0) * 1000;
+    let viewer: Viewer = c.var;
+    for (;;) {
+      const inbox = inboxFor(viewer);
+      if (Date.now() >= until || c.req.raw.signal.aborted || inbox.items.some((i) => i.state === "unread")) return c.json(inbox);
+      await sleep(Math.min(1000, until - Date.now()));
+      // Access may have been taken away meanwhile.
+      viewer = signedIn(viewerFor(db, c.req.header("authorization"), getCookie(c, SESSION_COOKIE)));
+    }
   });
   app.get("/api/snapshot", (c) => {
     const me = c.get("user");
-    const items = openItems(db, me.id);
+    const mailUserId = c.get("mailUserId");
     return c.json<Snapshot>({
       me,
       users: listUsers(db),
       channels: listChannels(db, me.id),
       issues: listIssues(db),
       unread: unreadFor(db, me.id),
-      inbox: {
-        items,
-        messages: messagesById(db, items.flatMap((i) => (i.cause.kind === "message" ? [i.cause.messageId] : []))),
-      },
-      mailbox: deps.mail.addressOf(me.id),
-      ...supportSnapshot(db),
+      inbox: inboxFor(c.var),
+      mailbox: mailUserId && deps.mail.addressOf(mailUserId),
+      ...(c.get("support") ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
       seq: currentSeq(db),
     });
   });

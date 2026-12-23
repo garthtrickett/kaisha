@@ -7,8 +7,9 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { SESSION_COOKIE } from "@kaisha/protocol";
 import type { Context } from "hono";
 import { WebSocketServer } from "ws";
+import { viewerFor } from "./access";
 import { createApp, type AppDeps } from "./app";
-import { bearer, revokeDisallowedSessions, userForApiKey, userForToken } from "./auth";
+import { revokeDisallowedSessions } from "./auth";
 import { deleteAbandonedFiles, ensureDefaultChannel } from "./chat";
 import { connectGmail, type Mailbox } from "./email";
 import { createNotify } from "./push";
@@ -87,12 +88,10 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
       const url = new URL(req.url ?? "/", "http://localhost");
       if (url.pathname !== "/ws") return reject("404 Not Found");
       if (!sameOrigin(req)) return reject("403 Forbidden");
-      const secret = bearer(req.headers.authorization);
-      const token = cookie(req, SESSION_COOKIE);
-      const user = secret !== null ? userForApiKey(db, secret) : token ? userForToken(db, token) : null;
-      if (!user) return reject("401 Unauthorized");
+      const viewer = viewerFor(db, req.headers.authorization, cookie(req, SESSION_COOKIE));
+      if (!viewer) return reject("401 Unauthorized");
       const after = parseAfter(url.searchParams.get("after"));
-      wss.handleUpgrade(req, socket, head, (ws) => hub.accept(db, ws, user.id, after));
+      wss.handleUpgrade(req, socket, head, (ws) => hub.accept(db, ws, viewer, after));
     });
   });
 }

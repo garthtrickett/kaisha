@@ -1,4 +1,4 @@
-import { selectIssue, selectIssues, type KaishaClient } from "@kaisha/client";
+import { selectIssue, selectIssues, selectTeam, type KaishaClient } from "@kaisha/client";
 import {
   ISSUE_PREFIX,
   IssuePriority,
@@ -333,7 +333,11 @@ function IssueFields({
   value: Fields;
   onChange: (patch: Partial<Fields>) => void;
 }) {
-  const users = useSelector(client, (s) => Object.values(s.users));
+  // Someone removed since can still be on it.
+  const team = useSelector(client, (s) => {
+    const assigned = s.users[value.assigneeId ?? ""];
+    return assigned?.removed ? [...selectTeam(s), assigned] : selectTeam(s);
+  });
   const [labels, setLabels] = useState<string | null>(null);
   return (
     <div className="fields">
@@ -365,7 +369,7 @@ function IssueFields({
         onChange={(e) => onChange({ assigneeId: e.target.value || null })}
       >
         <option value="">Unassigned</option>
-        {users.map((u) => (
+        {team.map((u) => (
           <option key={u.id} value={u.id}>
             {u.name}
           </option>

@@ -48,7 +48,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
 textarea { resize: none; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .row { display: flex; gap: 8px; align-items: center; }
-.row > input { flex: 1; min-width: 0; }
+.row > input:not([type="checkbox"]) { flex: 1; min-width: 0; }
 .row.end { justify-content: flex-end; }
 .row.between { justify-content: space-between; }
 .badge {
@@ -204,6 +204,11 @@ time, .edited { color: var(--muted); font-size: 12px; }
 .mail-message > .row { padding: 8px 12px; flex-wrap: wrap; }
 .mail-form { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 dialog .mail-form { border: 0; padding: 0; }
+
+.agent-tag { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.agent { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.agent p { margin: 0; }
+.agent .grow { min-width: 0; overflow-wrap: anywhere; }
 
 /* Support and customers */
 .conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

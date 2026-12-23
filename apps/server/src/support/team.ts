@@ -11,7 +11,8 @@ import {
   type SupportConfig,
 } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { listUsers, type AuthedEnv } from "../auth";
+import { supportTeam } from "../agents";
+import type { AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
@@ -60,6 +61,12 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
   }
 
   return new Hono<AuthedEnv>()
+    .use(async (c, next) => {
+      if (!c.get("support")) {
+        throw new HttpError(403, "You don't have access to customers. Your person can turn it on in Kaisha's settings.");
+      }
+      await next();
+    })
     .post("/", async (c) => {
       const req = await parseBody(c, AddCustomerRequest);
       checkEmailFree(req.email, null);
@@ -126,7 +133,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
       const contact = getContact(db, conversation.contactId)!;
       const isNote = req.kind === "note";
       const title = `${me.name} left a note on ${contact.name}'s request`;
-      const others = isNote ? listUsers(db).map((u) => u.id).filter((id) => id !== me.id) : [];
+      const others = isNote ? supportTeam(db).filter((id) => id !== me.id) : [];
       const { message, recorded } = transaction(db, () => {
         const added = addSupportMessage(db, conversation, { ...req, authorId: me.id }, { userIds: others, title });
         // Whoever answers has dealt with it. The customer writing back brings it up again.
@@ -157,7 +164,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
         transaction(db, () => [
           saveConversation(db, conversation),
           // A closed request needs nobody.
-          ...(status === "closed" ? finishFor(db, listUsers(db).map((u) => u.id), conversation.id) : []),
+          ...(status === "closed" ? finishFor(db, supportTeam(db), conversation.id) : []),
         ]),
       );
       return c.json({ conversation });

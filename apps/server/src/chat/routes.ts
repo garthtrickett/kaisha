@@ -11,7 +11,7 @@ import {
   type SearchResponse,
 } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { listUsers, type AuthedEnv } from "../auth";
+import { activeUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { searchThreads } from "../email";
 import { HttpError, parseBody } from "../http";
@@ -113,7 +113,7 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
     .post("/dms", async (c) => {
       const { userId } = await parseBody(c, OpenDmRequest);
       const me = c.get("user").id;
-      if (!listUsers(db).some((u) => u.id === userId)) throw new HttpError(404, "No such person");
+      if (!activeUsers(db).some((u) => u.id === userId)) throw new HttpError(404, "No such person");
       const members = [...new Set([me, userId])].sort();
       const name = `dm:${members.join(":")}`;
       const existing = channelByName(db, name);
@@ -157,7 +157,7 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
       }
 
       const id = newId();
-      const mentions = mentionedUserIds(req.body, listUsers(db)).filter(
+      const mentions = mentionedUserIds(req.body, activeUsers(db)).filter(
         (u) => !channel.members || channel.members.includes(u),
       );
       const threadUserIds = parent ? [parent.authorId, ...replies(db, parent.id).map((r) => r.authorId)] : [];
@@ -204,7 +204,7 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
     .patch("/messages/:id", async (c) => {
       const { body } = await parseBody(c, EditMessageRequest);
       const { message, channel } = needOwnMessage(c.req.param("id"), c.get("user").id);
-      const mentions = mentionedUserIds(body, listUsers(db)).filter(
+      const mentions = mentionedUserIds(body, activeUsers(db)).filter(
         (u) => !channel.members || channel.members.includes(u),
       );
       const updated = changeMessage(db, live, channel, message.id, () =>
@@ -245,8 +245,11 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
     .get("/search", (c) => {
       const query = ftsQuery(c.req.query("q") ?? "");
       const me = c.get("user").id;
+      const mailUserId = c.get("mailUserId");
       return c.json<SearchResponse>(
-        query ? { messages: searchMessages(db, me, query), mail: searchThreads(db, me, query) } : { messages: [], mail: [] },
+        query
+          ? { messages: searchMessages(db, me, query), mail: mailUserId ? searchThreads(db, mailUserId, query) : [] }
+          : { messages: [], mail: [] },
       );
     });
 }

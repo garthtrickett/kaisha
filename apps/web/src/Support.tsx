@@ -8,6 +8,7 @@ import {
 } from "@kaisha/client";
 import { MAX_MESSAGE_LENGTH, type NewIssue, type SupportMessage } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
+import { AgentTag } from "./AgentTag";
 import { Body } from "./Body";
 import { dayAndTime, when } from "./format";
 import { CUSTOMERS_URL, SUPPORT_URL, supportUrl } from "./route";
@@ -133,12 +134,13 @@ function SupportRow({
   message: SupportMessage | PendingAnswer;
   customer: string;
 }) {
-  const teammate = useSelector(client, (s) => s.users[m.authorId]?.name ?? "Unknown");
+  const teammate = useSelector(client, (s) => s.users[m.authorId]);
   const pending = "state" in m ? m : null;
   return (
     <div className={`message support-${m.kind} ${pending ? `pending ${pending.state}` : ""}`}>
       <div className="meta">
-        <span className="author">{m.kind === "customer" ? customer : teammate}</span>
+        <span className="author">{m.kind === "customer" ? customer : (teammate?.name ?? "Unknown")}</span>
+        <AgentTag client={client} user={teammate} />
         {m.kind === "note" && <span className="chip">Note, team only</span>}
         <time dateTime={new Date(m.createdAt).toISOString()}>{dayAndTime(m.createdAt)}</time>
       </div>

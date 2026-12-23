@@ -271,6 +271,19 @@ const MIGRATIONS: readonly string[] = [
     last_used_at INTEGER
   );
   `,
+  `
+  -- Agents are teammates with their own name, so keys now belong to them instead of to people.
+  DROP TABLE api_keys;
+  ALTER TABLE users ADD COLUMN agent_of TEXT REFERENCES users(id);
+  ALTER TABLE users ADD COLUMN removed_at INTEGER;
+  CREATE TABLE agents (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    key_hash TEXT UNIQUE, -- NULL once it's removed
+    support INTEGER NOT NULL,
+    email INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

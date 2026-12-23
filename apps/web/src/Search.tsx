@@ -1,4 +1,4 @@
-import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, type KaishaClient } from "@kaisha/client";
+import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, selectTeam, type KaishaClient } from "@kaisha/client";
 import { ISSUE_PREFIX, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
 import { CUSTOMERS_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
@@ -17,6 +17,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
   const channels = useSelector(client, selectChannels);
   const issues = useSelector(client, selectIssues);
   const users = useSelector(client, (s) => s.users);
+  const team = useSelector(client, selectTeam);
   const contacts = useSelector(client, (s) => s.contacts);
   const conversations = useSelector(client, selectConversations);
 
@@ -52,10 +53,10 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
 
   const results: Result[] = [
     ...channels.filter((c) => has(c.name)).slice(0, 5).map((c) => ({ key: c.id, label: `#${c.name}`, detail: "Channel", go: goto(channelUrl(c.id)) })),
-    ...Object.values(users).filter((u) => has(u.name)).slice(0, 5).map((u) => ({
+    ...team.filter((u) => has(u.name)).slice(0, 5).map((u) => ({
       key: u.id,
       label: u.name,
-      detail: "Message",
+      detail: u.agentOf ? "Message agent" : "Message",
       go: () =>
         void client.openDm(u.id).then(
           (c) => (location.hash = channelUrl(c.id)),

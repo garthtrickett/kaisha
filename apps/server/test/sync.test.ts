@@ -7,22 +7,23 @@ import { startServer } from "../src/server";
 import { tempDir } from "./helpers";
 import { backlog, MAX_BACKLOG, recordEvent } from "../src/sync";
 
-const user = { id: "u1", name: "a", createdAt: 0 };
+const user = { id: "u1", name: "a", createdAt: 0, agentOf: null, removed: false };
+const viewer = (id: string) => ({ user: { ...user, id }, support: true, mailUserId: id });
 
 describe("event log", () => {
   it("returns frames after a cursor", () => {
     const db = openDb(":memory:");
     for (let i = 0; i < 3; i++) recordEvent(db, { type: "user.joined", user: { ...user, id: `u${i}` } });
-    expect(backlog(db, 1, "u1").map((f) => f.type === "event" && f.seq)).toEqual([2, 3]);
-    expect(backlog(db, 3, "u1")).toEqual([]);
+    expect(backlog(db, 1, viewer("u1")).map((f) => f.type === "event" && f.seq)).toEqual([2, 3]);
+    expect(backlog(db, 3, viewer("u1"))).toEqual([]);
   });
 
   it("asks for a reset when the cursor is ahead of the log or too far behind", () => {
     const db = openDb(":memory:");
     recordEvent(db, { type: "user.joined", user });
-    expect(backlog(db, 5, "u1")).toEqual([{ type: "reset" }]);
+    expect(backlog(db, 5, viewer("u1"))).toEqual([{ type: "reset" }]);
     for (let i = 0; i < MAX_BACKLOG + 1; i++) recordEvent(db, { type: "user.joined", user });
-    expect(backlog(db, 0, "u1")).toEqual([{ type: "reset" }]);
+    expect(backlog(db, 0, viewer("u1"))).toEqual([{ type: "reset" }]);
   });
 });
 
@@ -31,7 +32,7 @@ describe("private events", () => {
     const db = openDb(":memory:");
     recordEvent(db, { type: "channel.read", channelId: "c" }, ["u1"]);
     recordEvent(db, { type: "user.joined", user });
-    const seqs = (userId: string) => backlog(db, 0, userId).map((f) => f.type === "event" && f.seq);
+    const seqs = (userId: string) => backlog(db, 0, viewer(userId)).map((f) => f.type === "event" && f.seq);
     expect(seqs("u1")).toEqual([1, 2]);
     expect(seqs("u2")).toEqual([2]);
   });
@@ -39,7 +40,7 @@ describe("private events", () => {
   it("resets clients when an old event no longer parses", () => {
     const db = openDb(":memory:");
     db.prepare("INSERT INTO events (event, created_at) VALUES (?, 0)").run('{"type":"ancient"}');
-    expect(backlog(db, 0, "u1")).toEqual([{ type: "reset" }]);
+    expect(backlog(db, 0, viewer("u1"))).toEqual([{ type: "reset" }]);
   });
 });
 
@@ -96,11 +97,14 @@ describe("live sync over WebSocket", () => {
     const json = { "content-type": "application/json" };
     const login = await http("/api/auth/dev-login", { method: "POST", headers: json, body: JSON.stringify({ name: "alice" }) });
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
-    const made = await http("/api/keys", { method: "POST", headers: { ...json, cookie }, body: JSON.stringify({ name: "Agent" }) });
-    const { secret } = await made.json();
-    const ws = new WebSocket(`ws://${base}/ws?after=0`, { headers: { authorization: `Bearer ${secret}` } });
-    expect(await collect(ws, 1)).toMatchObject([{ event: { type: "user.joined" } }]);
-    ws.close();
+    const made = await http("/api/agents", { method: "POST", headers: { ...json, cookie }, body: JSON.stringify({ name: "helper" }) });
+    const { key, agent } = await made.json();
+    const ws = new WebSocket(`ws://${base}/ws?after=0`, { headers: { authorization: `Bearer ${key}` } });
+    expect(await collect(ws, 2)).toMatchObject([{ event: { user: { name: "alice" } } }, { event: { user: { name: "helper" } } }]);
+    // Removing it ends the connection it already has.
+    const closed = new Promise((r) => ws.on("close", r));
+    await http(`/api/agents/${agent.user.id}`, { method: "DELETE", headers: { cookie } });
+    expect(await closed).toBe(4001);
     const wrong = new WebSocket(`ws://${base}/ws`, { headers: { cookie, authorization: "Bearer nope" } });
     await expect(new Promise((_, rej) => wrong.on("error", rej))).rejects.toThrow(/401/);
   });

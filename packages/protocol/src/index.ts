@@ -12,6 +12,10 @@ export const User = z.object({
   id: z.string(),
   name: z.string(),
   createdAt: z.number(),
+  /** For an agent, the person it belongs to. */
+  agentOf: z.string().nullable().default(null),
+  /** An agent that was removed. What it wrote stays. */
+  removed: z.boolean().default(false),
 });
 export type User = z.infer<typeof User>;
 
@@ -255,7 +259,17 @@ export const VerifyLinkRequest = z.object({ token: z.string().min(1).max(200) })
 
 export const RenameRequest = z.object({ name: UserName });
 
-export const CreateApiKeyRequest = z.object({ name: z.string().trim().min(1, "Say what it's for").max(80) });
+/** Every agent can use chat and issues. These are what its person can add. */
+export const AgentAccess = z.object({
+  /** Customers and their requests, including answering them. */
+  support: z.boolean(),
+  /** Its person's own email: reading and sending. */
+  email: z.boolean(),
+});
+export type AgentAccess = z.infer<typeof AgentAccess>;
+
+export const CreateAgentRequest = z.object({ name: UserName, access: AgentAccess.default({ support: false, email: false }) });
+export const UpdateAgentRequest = z.object({ access: AgentAccess });
 
 export const CreateChannelRequest = z.object({ name: ChannelName });
 
@@ -352,11 +366,12 @@ export type PushSubscriptionRequest = z.infer<typeof PushSubscriptionRequest>;
 // --- Responses ---
 
 export const UserResponse = z.object({ user: User });
-/** Lets an agent or script use the API as the person who made it. The key itself is only shown once. */
-export const ApiKey = z.object({ id: z.string(), name: z.string(), createdAt: z.number(), lastUsedAt: z.number().nullable() });
-export type ApiKey = z.infer<typeof ApiKey>;
-export const ApiKeysResponse = z.object({ keys: z.array(ApiKey) });
-export const NewApiKeyResponse = z.object({ key: ApiKey, secret: z.string() });
+export const Agent = z.object({ user: User, access: AgentAccess, lastUsedAt: z.number().nullable() });
+export type Agent = z.infer<typeof Agent>;
+export const AgentsResponse = z.object({ agents: z.array(Agent) });
+export const AgentResponse = z.object({ agent: Agent });
+/** The key is only ever shown here. */
+export const NewKeyResponse = z.object({ agent: Agent, key: z.string() });
 export const ChannelResponse = z.object({ channel: Channel });
 export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
@@ -398,6 +413,10 @@ export type SupportThread = z.infer<typeof SupportThread>;
 export const AuthConfig = z.object({ devLogin: z.boolean() });
 export type AuthConfig = z.infer<typeof AuthConfig>;
 
+/** What isn't done yet, and the messages it refers to. */
+export const Inbox = z.object({ items: z.array(InboxItem), messages: z.array(Message) });
+export type Inbox = z.infer<typeof Inbox>;
+
 export const Snapshot = z.object({
   me: User,
   users: z.array(User),
@@ -405,10 +424,7 @@ export const Snapshot = z.object({
   issues: z.array(Issue),
   /** Keyed by channel id; channels with nothing new are left out. */
   unread: z.record(z.string(), Unread),
-  /** What isn't done yet, and the messages it refers to. */
-  inbox: z
-    .object({ items: z.array(InboxItem), messages: z.array(Message) })
-    .default({ items: [], messages: [] }),
+  inbox: Inbox.default({ items: [], messages: [] }),
   /** The user's connected email address. */
   mailbox: z.string().nullable().default(null),
   companies: z.array(Company).default([]),

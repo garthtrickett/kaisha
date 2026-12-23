@@ -18,6 +18,7 @@ import {
 } from "@kaisha/protocol";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { supportTeam } from "../agents";
 import { hashToken, listUsers } from "../auth";
 import { transaction, type Db } from "../db";
 import { HttpError, parseBody } from "../http";
@@ -85,7 +86,7 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
   }
 
   function post(contact: Contact, conversation: Conversation, req: { clientId: string; body: string }): void {
-    const userIds = listUsers(db).map((u) => u.id);
+    const userIds = supportTeam(db);
     const title = `${contact.name}, ${getCompany(db, contact.companyId)!.name}`;
     const { recorded } = transaction(db, () =>
       addSupportMessage(db, conversation, { ...req, kind: "customer", authorId: contact.id }, { userIds, title }),

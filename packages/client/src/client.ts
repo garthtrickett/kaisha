@@ -4,7 +4,8 @@
  * shell runs whatever `nextActions` asks for.
  */
 import {
-  ApiKeysResponse,
+  AgentResponse,
+  AgentsResponse,
   AttachmentResponse,
   AuthConfig,
   ChannelResponse,
@@ -18,7 +19,7 @@ import {
   MailThreadsResponse,
   MessagePage,
   MessageResponse,
-  NewApiKeyResponse,
+  NewKeyResponse,
   PushKeyResponse,
   SearchResponse,
   Snapshot,
@@ -26,7 +27,8 @@ import {
   SupportMessagesResponse,
   SyncFrame,
   UserResponse,
-  type ApiKey,
+  type Agent,
+  type AgentAccess,
   type Attachment,
   type Channel,
   type Contact,
@@ -464,17 +466,27 @@ export class KaishaClient {
     return `${this.baseUrl}/api/files/${enc(attachment.id)}`;
   }
 
-  async apiKeys(): Promise<readonly ApiKey[]> {
-    return (await this.api("/api/keys", ApiKeysResponse)).keys;
+  /** The user's own agents. */
+  async agents(): Promise<readonly Agent[]> {
+    return (await this.api("/api/agents", AgentsResponse)).agents;
   }
 
-  /** The secret can't be read again later. */
-  createApiKey(name: string): Promise<{ key: ApiKey; secret: string }> {
-    return this.api("/api/keys", NewApiKeyResponse, { method: "POST", body: { name } });
+  /** The key can't be read again later. */
+  createAgent(name: string, access: AgentAccess): Promise<{ agent: Agent; key: string }> {
+    return this.api("/api/agents", NewKeyResponse, { method: "POST", body: { name, access } });
   }
 
-  async deleteApiKey(id: string): Promise<void> {
-    await this.api(`/api/keys/${enc(id)}`, z.unknown(), { method: "DELETE" });
+  async setAgentAccess(id: string, access: AgentAccess): Promise<Agent> {
+    return (await this.api(`/api/agents/${enc(id)}`, AgentResponse, { method: "PATCH", body: { access } })).agent;
+  }
+
+  /** The old key stops working. */
+  replaceAgentKey(id: string): Promise<{ agent: Agent; key: string }> {
+    return this.api(`/api/agents/${enc(id)}/key`, NewKeyResponse, { method: "POST" });
+  }
+
+  async removeAgent(id: string): Promise<void> {
+    await this.api(`/api/agents/${enc(id)}`, z.unknown(), { method: "DELETE" });
   }
 
   async pushKey(): Promise<string> {

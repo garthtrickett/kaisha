@@ -536,6 +536,12 @@ export const isPending = (item: TimelineItem): item is PendingMessage => "state"
 /** The same before and after the server confirms a message, so its row is never rebuilt. */
 export const itemKey = (item: TimelineItem): string => item.clientId ?? (item as Message).id;
 
+/** Everyone on the team, agents included, by name. */
+export const selectTeam = (s: State): readonly User[] =>
+  Object.values(s.users)
+    .filter((u) => !u.removed)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
 /** Channels open to everyone, by name. */
 export const selectChannels = (s: State): readonly Channel[] =>
   Object.values(s.channels)

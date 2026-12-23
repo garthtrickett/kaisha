@@ -4,11 +4,13 @@ import {
   selectInboxUnread,
   selectIssue,
   selectOpenThreadParent,
+  selectTeam,
   selectWaiting,
   type KaishaClient,
 } from "@kaisha/client";
-import type { Message, NewIssue } from "@kaisha/protocol";
+import type { Message, NewIssue, User } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
+import { AgentTag } from "./AgentTag";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { issueFromMessage } from "./format";
 import { CustomersPage } from "./Customers";
@@ -160,7 +162,7 @@ function Sidebar({
   onSettings,
 }: ClientProp & { route: Route; onSearch: () => void; onSettings: () => void }) {
   const channels = useSelector(client, selectChannels);
-  const users = useSelector(client, (s) => Object.values(s.users).sort((a, b) => a.name.localeCompare(b.name)));
+  const team = useSelector(client, selectTeam);
   const activeId = useSelector(client, (s) => s.activeChannelId);
   const unread = useSelector(client, (s) => s.unread);
   const mailbox = useSelector(client, (s) => s.mailbox);
@@ -232,8 +234,8 @@ function Sidebar({
         <div className="section">
           <span>People</span>
         </div>
-        {users.map((u) => (
-          <Person key={u.id} client={client} userId={u.id} name={u.id === me?.id ? `${u.name} (you)` : u.name} onOpen={go} />
+        {team.map((u) => (
+          <Person key={u.id} client={client} user={u} name={u.id === me?.id ? `${u.name} (you)` : u.name} onOpen={go} />
         ))}
       </nav>
       <button className="me" title="Settings" onClick={onSettings}>
@@ -247,19 +249,21 @@ function Sidebar({
 
 function Person({
   client,
-  userId,
+  user,
   name,
   onOpen,
-}: ClientProp & { userId: string; name: string; onOpen: (opening: Promise<{ id: string }>) => void }) {
-  const dm = useSelector(client, (s) => selectDmWith(s, userId));
+}: ClientProp & { user: User; name: string; onOpen: (opening: Promise<{ id: string }>) => void }) {
+  const dm = useSelector(client, (s) => selectDmWith(s, user.id));
   const active = useSelector(client, (s) => dm !== null && s.activeChannelId === dm.id);
   const count = useSelector(client, (s) => (dm && !active ? (s.unread[dm.id]?.count ?? 0) : 0));
   return (
     <button
       className={`channel ${active ? "active" : ""} ${count ? "unread" : ""}`}
-      onClick={() => onOpen(dm ? Promise.resolve(dm) : client.openDm(userId))}
+      onClick={() => onOpen(dm ? Promise.resolve(dm) : client.openDm(user.id))}
     >
-      <span>{name}</span>
+      <span>
+        {name} <AgentTag client={client} user={user} />
+      </span>
       {count > 0 && <span className="badge">{count}</span>}
     </button>
   );

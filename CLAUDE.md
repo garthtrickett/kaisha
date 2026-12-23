@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, chat, email, issues, inbox, support, push, sync
+apps/server         vertical slices: auth, agents, chat, email, issues, inbox, support, push, sync
 apps/web            React UI that renders from the client's state, and the customers' support page
 ```
 
@@ -23,11 +23,17 @@ path if we run multiple server processes or sell multi-tenant.
 A core tenet: **anything a person can do in Kaisha, their agent can do through the
 API.** The UI has no private doors; it uses the same routes.
 
-- Agents send `Authorization: Bearer <key>` and act as whoever made the key.
+- **An agent is a teammate**: a row in `users` with `agentOf` set, its own name,
+  and a key sent as `Authorization: Bearer <key>`. Mentions, assignment and the
+  inbox work on it like on anyone. Never let one act as its person.
+- `access.ts` turns a request into a `Viewer`. Agents get chat and issues; support
+  and their person's email only if that person allows it. Check
+  `c.get("support")` and `c.get("mailUserId")`, and hide what they may not see in
+  `canSee` too, since events reach them live.
 - `reference.ts` describes every route and is served at `/api/docs`. A test fails
   if a route is missing from it, so document a route in the change that adds it.
 - Write errors that tell the caller what to do next. Agents read them too.
-- Only managing keys needs the app itself, so a leaked key can't make more.
+- Only people manage agents, so a leaked key can't give itself more.
 
 ## Code standards
 
@@ -123,7 +129,7 @@ Companies, their people (`contacts`) and their requests (`conversations`) live i
 npm install
 npm run dev        # server :8787 (dev login on) + Vite :5173
 npm test           # vitest
-npm run key -w @kaisha/server -- <email> "<what for>"   # make an API key on the server
+npm run agent -w @kaisha/server -- <email> <name> [support] [email]   # add an agent, print its key
 npm run check      # typecheck, tests and build, in parallel
 ```
 

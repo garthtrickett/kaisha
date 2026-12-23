@@ -15,8 +15,8 @@ import {
   type State,
 } from "../src/model";
 
-const me = { id: "me", name: "me", createdAt: 0 };
-const other = { id: "other", name: "other", createdAt: 0 };
+const me = { id: "me", name: "me", createdAt: 0, agentOf: null, removed: false };
+const other = { id: "other", name: "other", createdAt: 0, agentOf: null, removed: false };
 const snapshot: Snapshot = {
   me,
   users: [me, other],

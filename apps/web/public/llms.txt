@@ -2,5 +2,5 @@
 
 An all-in-one app for running a company: chat, issues, email and customer support.
 
-Agents can do anything their person can. Every route is described at /api/docs.
-They need an API key, which the person makes in Kaisha's settings.
+Agents join as teammates and can do anything a person can. Every route is described at
+/api/docs. They need a key, which their person makes in Kaisha's settings.

@@ -34,11 +34,13 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
     attachment: async (_userId, uid, index) => ({ name: `${uid}-${index}.html`, type: "text/html", content: Buffer.from("<b>") }),
   };
   const filesDir = tempDir();
+  const disconnected: string[] = [];
   const live: Broadcaster = {
     broadcast: (r) => {
       recorded.push(r);
       frames.push(r.frame);
     },
+    disconnect: (userId) => void disconnected.push(userId),
   };
   const app = createApp({
     db,
@@ -80,5 +82,5 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
   const send = (cookie: string, channelId: string, body: string, parentId?: string) =>
     call(cookie, `/api/channels/${channelId}/messages`, { body, parentId, clientId: `c${n++}` });
 
-  return { db, live, app, frames, recorded, mail, emails, sending, notified, filesDir, login, call, general, send };
+  return { db, live, app, disconnected, frames, recorded, mail, emails, sending, notified, filesDir, login, call, general, send };
 }

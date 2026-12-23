@@ -2,6 +2,7 @@
 import { isPending, itemKey, selectTimeline, type KaishaClient, type TimelineItem } from "@kaisha/client";
 import type { Attachment, Message } from "@kaisha/protocol";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AgentTag } from "./AgentTag";
 import { Body } from "./Body";
 import { fileSize } from "./format";
 import { useSelector } from "./useSelector";
@@ -117,7 +118,7 @@ export const Row = memo(function Row({
   threads,
   onMakeIssue,
 }: { client: KaishaClient; item: TimelineItem; compact?: boolean } & RowOptions) {
-  const author = useSelector(client, (s) => s.users[item.authorId]?.name ?? "Unknown");
+  const author = useSelector(client, (s) => s.users[item.authorId]);
   const myId = useSelector(client, (s) => s.me?.id);
   const [editing, setEditing] = useState(false);
   const pending = isPending(item) ? item : null;
@@ -133,7 +134,8 @@ export const Row = memo(function Row({
     >
       {!compact && (
         <div className="meta">
-          <span className="author">{author}</span>
+          <span className="author">{author?.name ?? "Unknown"}</span>
+          <AgentTag client={client} user={author} />
           <time dateTime={new Date(item.createdAt).toISOString()}>{timeFmt.format(item.createdAt)}</time>
         </div>
       )}

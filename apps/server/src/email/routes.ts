@@ -1,6 +1,6 @@
-/** Email slice: the user's own mailbox. Everything here is private to its owner. */
+/** Email slice: the user's own mailbox. Private to its owner, and to agents they've let in. */
 import { SendMailRequest, type MailThreadsResponse } from "@kaisha/protocol";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AuthedEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError, parseBody } from "../http";
@@ -12,29 +12,36 @@ import { claimSend, listThreads, mailSource, markThreadSeen, senderName, settleS
 const PAGE = 50;
 const MAYBE_SENT = "This may already have been sent. Check your Sent mail in Gmail before trying again.";
 
+/** The person whose mailbox this is, which isn't who's asking when that's an agent. */
+function owner(c: Context<AuthedEnv>): string {
+  const id = c.get("mailUserId");
+  if (!id) throw new HttpError(403, "You don't have access to email. Your person can turn it on in Kaisha's settings.");
+  return id;
+}
+
 export function mailRoutes({ db, live, mail }: { db: Db; live: Broadcaster; mail: MailGateway }) {
   return new Hono<AuthedEnv>()
     .get("/threads", (c) => {
       const before = Number(c.req.query("before")) || Number.MAX_SAFE_INTEGER;
-      const threads = listThreads(db, c.get("user").id, before, PAGE + 1);
+      const threads = listThreads(db, owner(c), before, PAGE + 1);
       return c.json<MailThreadsResponse>({ threads: threads.slice(0, PAGE), hasMore: threads.length > PAGE });
     })
 
     .get("/threads/:id", (c) => {
-      const messages = threadMessages(db, c.get("user").id, c.req.param("id"));
+      const messages = threadMessages(db, owner(c), c.req.param("id"));
       if (!messages.length) throw new HttpError(404, "This email isn't here any more");
       return c.json({ messages });
     })
 
     .post("/threads/:id/read", (c) => {
-      const me = c.get("user").id;
+      const me = owner(c);
       markThreadSeen(db, live, me, c.req.param("id"));
       mail.changed(me);
       return c.json({ ok: true });
     })
 
     .get("/messages/:id/attachments/:index", async (c) => {
-      const me = c.get("user").id;
+      const me = owner(c);
       const source = mailSource(db, me, c.req.param("id"));
       if (!source) throw new HttpError(404, "Email not found");
       const file = await mail.attachment(me, source.uid, Number(c.req.param("index")));
@@ -51,7 +58,7 @@ export function mailRoutes({ db, live, mail }: { db: Db; live: Broadcaster; mail
 
     .post("/send", async (c) => {
       const req = await parseBody(c, SendMailRequest);
-      const me = c.get("user").id;
+      const me = owner(c);
       const address = mail.addressOf(me);
       if (!address) throw new HttpError(400, "No email account is connected");
       const original = req.replyToId === null ? null : mailSource(db, me, req.replyToId);

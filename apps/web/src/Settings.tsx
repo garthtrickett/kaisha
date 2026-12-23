@@ -1,7 +1,6 @@
 import type { KaishaClient } from "@kaisha/client";
-import type { ApiKey } from "@kaisha/protocol";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { when } from "./format";
+import { Agents } from "./Agents";
 import { pushState, turnOffPush, turnOnPush, type PushState } from "./push";
 import { useSelector } from "./useSelector";
 
@@ -48,7 +47,7 @@ export function SettingsDialog({ client, onClose }: { client: KaishaClient; onCl
         {error && <p className="error">{error}</p>}
       </form>
       <Notifications client={client} />
-      <ApiKeys client={client} />
+      <Agents client={client} />
       <div className="row between">
         <button onClick={() => void signOut()}>Sign out</button>
         <button onClick={() => dialog.current?.close()}>Close</button>
@@ -83,61 +82,6 @@ function Notifications({ client }: { client: KaishaClient }) {
           there.
         </p>
       )}
-      {error && <p className="error">{error}</p>}
-    </div>
-  );
-}
-
-/** Keys that let agents and scripts use Kaisha as this person. */
-function ApiKeys({ client }: { client: KaishaClient }) {
-  const [keys, setKeys] = useState<readonly ApiKey[]>([]);
-  const [name, setName] = useState("");
-  const [secret, setSecret] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const fail = (err: Error) => setError(err.message);
-  useEffect(() => {
-    client.apiKeys().then(setKeys, fail);
-  }, [client]);
-
-  const create = (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    client.createApiKey(name).then((made) => {
-      setKeys((all) => [made.key, ...all]);
-      setSecret(made.secret);
-      setName("");
-    }, fail);
-  };
-  const remove = (key: ApiKey) => {
-    if (!confirm(`Delete "${key.name}"? Whatever uses it stops working.`)) return;
-    client.deleteApiKey(key.id).then(() => setKeys((all) => all.filter((k) => k.id !== key.id)), fail);
-  };
-  return (
-    <div className="stack">
-      <span>
-        API keys for your agents and scripts. Each can do everything you can, including email.{" "}
-        <a href="/api/docs" target="_blank">
-          How to use them
-        </a>
-      </span>
-      {secret && (
-        <label className="stack">
-          Copy this now. It won't be shown again.
-          <input readOnly value={secret} onFocus={(e) => e.target.select()} />
-        </label>
-      )}
-      {keys.map((k) => (
-        <div key={k.id} className="row">
-          <span className="grow">
-            {k.name} <span className="muted small">{k.lastUsedAt ? `Used ${when(k.lastUsedAt)}` : "Never used"}</span>
-          </span>
-          <button onClick={() => remove(k)}>Delete</button>
-        </div>
-      ))}
-      <form className="row" onSubmit={create}>
-        <input aria-label="New key name" placeholder="What it's for" value={name} onChange={(e) => setName(e.target.value)} />
-        <button disabled={!name.trim()}>Create key</button>
-      </form>
       {error && <p className="error">{error}</p>}
     </div>
   );

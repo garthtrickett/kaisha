@@ -1,17 +1,15 @@
-/** Auth slice: users, sessions, magic-link sign-in and API keys. */
+/** Auth slice: users, sessions and magic-link sign-in. */
 import { createHash } from "node:crypto";
 import {
-  CreateApiKeyRequest,
   DevLoginRequest,
   LinkRequest,
   RenameRequest,
   SESSION_COOKIE,
   VerifyLinkRequest,
-  type ApiKey,
   type AuthConfig,
   type User,
 } from "@kaisha/protocol";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { transaction, type Db } from "./db";
 import { HttpError, parseBody } from "./http";
@@ -19,7 +17,15 @@ import { newId, newToken } from "./id";
 import type { SendMail } from "./mail";
 import { recordEvent, type Broadcaster } from "./sync";
 
-export type AuthedEnv = { Variables: { user: User } };
+/** Who is asking, and what they may see. */
+export type Viewer = Readonly<{
+  user: User;
+  /** Customers and their requests. */
+  support: boolean;
+  /** Whose email this is about: their own or, for an agent, its person's. */
+  mailUserId: string | null;
+}>;
+export type AuthedEnv = { Variables: Viewer };
 
 export interface AuthDeps {
   db: Db;
@@ -66,8 +72,15 @@ export function nameFromEmail(email: string, taken: readonly string[]): string {
 
 // --- Queries ---
 
-type UserRow = { id: string; name: string; created_at: number };
-const toUser = (r: UserRow): User => ({ id: r.id, name: r.name, createdAt: r.created_at });
+type UserRow = { id: string; name: string; created_at: number; agent_of: string | null; removed_at: number | null };
+const USER = "u.id, u.name, u.created_at, u.agent_of, u.removed_at";
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  name: r.name,
+  createdAt: r.created_at,
+  agentOf: r.agent_of,
+  removed: r.removed_at !== null,
+});
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -77,80 +90,51 @@ export function emailOf(db: Db, userId: string): string | null {
 }
 
 export function listUsers(db: Db): User[] {
-  return (db.prepare("SELECT id, name, created_at FROM users ORDER BY name").all() as UserRow[]).map(toUser);
+  return (db.prepare(`SELECT ${USER} FROM users u ORDER BY u.name`).all() as UserRow[]).map(toUser);
 }
 
-const userByName = (db: Db, name: string) =>
-  db.prepare("SELECT id, name, created_at FROM users WHERE name = ?").get(name) as UserRow | undefined;
+/** Everyone who can be mentioned, assigned or written to. Removed agents only live on in what they wrote. */
+export const activeUsers = (db: Db): User[] => listUsers(db).filter((u) => !u.removed);
 
-export const userByEmail = (db: Db, email: string) =>
-  db.prepare("SELECT id, name, created_at FROM users WHERE email = ?").get(email) as UserRow | undefined;
+export function getUser(db: Db, id: string): User | null {
+  const row = db.prepare(`SELECT ${USER} FROM users u WHERE u.id = ?`).get(id) as UserRow | undefined;
+  return row ? toUser(row) : null;
+}
+
+export function userByName(db: Db, name: string): User | null {
+  const row = db.prepare(`SELECT ${USER} FROM users u WHERE u.name = ?`).get(name) as UserRow | undefined;
+  return row ? toUser(row) : null;
+}
+
+export function userByEmail(db: Db, email: string): User | null {
+  const row = db.prepare(`SELECT ${USER} FROM users u WHERE u.email = ?`).get(email) as UserRow | undefined;
+  return row ? toUser(row) : null;
+}
 
 export function userForToken(db: Db, token: string): User | null {
   const row = db
     .prepare(
-      `SELECT u.id, u.name, u.created_at FROM sessions s
+      `SELECT ${USER} FROM sessions s
        JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
     )
     .get(hashToken(token)) as UserRow | undefined;
   return row ? toUser(row) : null;
 }
 
-/** The key in an Authorization header; null when it isn't that kind of request. */
-export const bearer = (header: string | undefined): string | null => /^Bearer\s+(\S+)\s*$/i.exec(header ?? "")?.[1] ?? null;
-
-/** Whoever made the key: it can do what they can. */
-export function userForApiKey(db: Db, secret: string): User | null {
-  const row = db
-    .prepare("UPDATE api_keys SET last_used_at = ? WHERE secret_hash = ? RETURNING user_id")
-    .get(Date.now(), hashToken(secret)) as { user_id: string } | undefined;
-  return (row && listUsers(db).find((u) => u.id === row.user_id)) ?? null;
-}
-
-export function createApiKey(db: Db, userId: string, name: string): { key: ApiKey; secret: string } {
-  const secret = `kaisha_${newToken()}`;
-  const key: ApiKey = { id: newId(), name, createdAt: Date.now(), lastUsedAt: null };
-  db.prepare("INSERT INTO api_keys (id, secret_hash, user_id, name, created_at) VALUES (?, ?, ?, ?, ?)").run(
-    key.id,
-    hashToken(secret),
-    userId,
-    key.name,
-    key.createdAt,
-  );
-  return { key, secret };
-}
-
 /**
- * Ends sessions, API keys and notifications of people no longer on the allowlist. Run at startup, which is
+ * Ends sessions, agents' keys and notifications of people no longer on the allowlist. Run at startup, which is
  * the only time the allowlist can change.
  */
 export function revokeDisallowedSessions(db: Db, allowed: readonly string[], devLogin: boolean): void {
-  const users = db.prepare("SELECT id, email FROM users").all() as { id: string; email: string | null }[];
+  const users = db.prepare("SELECT id, email FROM users WHERE agent_of IS NULL").all() as { id: string; email: string | null }[];
   for (const u of users) {
     const ok = u.email === null ? devLogin : isAllowed(u.email, allowed);
     if (ok) continue;
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
     db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").run(u.id);
-    db.prepare("DELETE FROM api_keys WHERE user_id = ?").run(u.id);
+    db.prepare("UPDATE agents SET key_hash = NULL WHERE user_id IN (SELECT id FROM users WHERE agent_of = ?)").run(u.id);
   }
 }
-
-export const requireUser =
-  (db: Db): MiddlewareHandler<AuthedEnv> =>
-  async (c, next) => {
-    const secret = bearer(c.req.header("authorization"));
-    if (secret !== null) {
-      const owner = userForApiKey(db, secret);
-      if (!owner) throw new HttpError(401, "This API key isn't valid. Make a new one in Kaisha's settings.");
-      c.set("user", owner);
-      return next();
-    }
-    const token = getCookie(c, SESSION_COOKIE);
-    const user = token ? userForToken(db, token) : null;
-    if (!user) throw new HttpError(401, "Not signed in. Agents and scripts: see /api/docs");
-    c.set("user", user);
-    await next();
-  };
 
 // --- Routes ---
 
@@ -159,7 +143,7 @@ export function authRoutes(deps: AuthDeps) {
   const { db, live } = deps;
 
   function createUser(name: string, email: string | null): User {
-    const user: User = { id: newId(), name, createdAt: Date.now() };
+    const user: User = { id: newId(), name, createdAt: Date.now(), agentOf: null, removed: false };
     const frame = transaction(db, () => {
       db.prepare("INSERT INTO users (id, name, email, created_at) VALUES (?, ?, ?, ?)").run(
         user.id,
@@ -225,10 +209,9 @@ export function authRoutes(deps: AuthDeps) {
       if (!link || link.created_at < Date.now() - LINK_TTL_MS || !isAllowed(link.email, deps.allowedEmails)) {
         throw new HttpError(400, "This link has expired or was already used. Request a new one.");
       }
-      const existing = userByEmail(db, link.email);
-      const user = existing
-        ? toUser(existing)
-        : createUser(nameFromEmail(link.email, listUsers(db).map((u) => u.name)), link.email);
+      const user =
+        userByEmail(db, link.email) ??
+        createUser(nameFromEmail(link.email, listUsers(db).map((u) => u.name)), link.email);
       startSession(c, user);
       return c.json({ user });
     })
@@ -236,8 +219,8 @@ export function authRoutes(deps: AuthDeps) {
     .post("/dev-login", async (c) => {
       if (!deps.devLogin) throw new HttpError(404, "Dev login is disabled");
       const { name } = await parseBody(c, DevLoginRequest);
-      const existing = userByName(db, name);
-      const user = existing ? toUser(existing) : createUser(name, null);
+      const user = userByName(db, name) ?? createUser(name, null);
+      if (user.agentOf) throw new HttpError(400, "That's an agent");
       startSession(c, user);
       return c.json({ user });
     })
@@ -250,36 +233,10 @@ export function authRoutes(deps: AuthDeps) {
     });
 }
 
-/** Only from the app itself: a leaked key must not be able to make more keys. */
-export function keyRoutes({ db }: { db: Db }) {
-  return new Hono<AuthedEnv>()
-    .use(async (c, next) => {
-      if (bearer(c.req.header("authorization")) !== null) throw new HttpError(403, "API keys can only be managed in Kaisha's settings");
-      await next();
-    })
-    .get("/", (c) => {
-      const keys = db
-        .prepare(
-          `SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys
-           WHERE user_id = ? ORDER BY created_at DESC`,
-        )
-        .all(c.get("user").id) as ApiKey[];
-      return c.json({ keys });
-    })
-    .post("/", async (c) => {
-      const { name } = await parseBody(c, CreateApiKeyRequest);
-      return c.json(createApiKey(db, c.get("user").id, name), 201);
-    })
-    .delete("/:id", (c) => {
-      db.prepare("DELETE FROM api_keys WHERE id = ? AND user_id = ?").run(c.req.param("id"), c.get("user").id);
-      return c.json({ ok: true });
-    });
-}
-
 /** The signed-in user's own account. */
 export function meRoutes({ db, live }: { db: Db; live: Broadcaster }) {
   return new Hono<AuthedEnv>()
-    .get("/", (c) => c.json({ user: c.get("user") }))
+    .get("/", (c) => c.json({ user: c.get("user"), access: { support: c.get("support"), email: c.get("mailUserId") !== null } }))
     .post("/", async (c) => {
       const { name } = await parseBody(c, RenameRequest);
       const me = c.get("user");

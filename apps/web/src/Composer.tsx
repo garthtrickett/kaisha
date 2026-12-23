@@ -1,4 +1,4 @@
-import type { KaishaClient } from "@kaisha/client";
+import { selectTeam, type KaishaClient } from "@kaisha/client";
 import { MAX_FILE_BYTES, type Attachment } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { completeMention, matchUsers, mentionBeingTyped } from "./format";
@@ -27,13 +27,13 @@ export function Composer({
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   const [picked, setPicked] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const users = useSelector(client, (s) => s.users);
+  const team = useSelector(client, selectTeam);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const cursorAfterRender = useRef<number | null>(null);
 
   const typed = dismissed ? null : mentionBeingTyped(text, cursor);
-  const matches = typed === null ? [] : matchUsers(Object.values(users), typed);
+  const matches = typed === null ? [] : matchUsers(team, typed);
   const uploading = uploads.some((u) => u.state === "uploading");
   const attachments = uploads.flatMap((u) => (u.state === "done" ? [u.attachment] : []));
   const canSend = !uploading && (text.trim() !== "" || attachments.length > 0);
