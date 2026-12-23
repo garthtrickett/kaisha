@@ -3,4 +3,4 @@ Description=Back up Kaisha
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning %h/.local/share/kaisha/app/deploy/backup.mjs %h/.local/share/kaisha/data %h/backups/kaisha
+ExecStart=%h/.local/bin/node --disable-warning=ExperimentalWarning %h/.local/share/kaisha/app/deploy/backup.mjs %h/.local/share/kaisha/data %h/backups/kaisha

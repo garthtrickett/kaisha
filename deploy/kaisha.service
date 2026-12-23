@@ -1,3 +1,4 @@
+# Needs Node 22.13+ for node:sqlite.
 [Unit]
 Description=Kaisha
 After=network-online.target
@@ -6,7 +7,7 @@ After=network-online.target
 WorkingDirectory=%h/.local/share/kaisha/app/apps/server
 EnvironmentFile=%h/.config/kaisha/env
 Environment=KAISHA_DB=%h/.local/share/kaisha/data/kaisha.db PORT=8787 HOST=127.0.0.1
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning --import tsx src/main.ts
+ExecStart=%h/.local/bin/node --disable-warning=ExperimentalWarning --import tsx src/main.ts
 Restart=always
 RestartSec=2
 MemoryMax=768M
