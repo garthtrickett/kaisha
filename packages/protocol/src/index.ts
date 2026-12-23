@@ -33,8 +33,18 @@ export const Attachment = z.object({
   name: z.string(),
   type: z.string(),
   size: z.number(),
+  /** Video and audio take a moment before they can be played. */
+  state: z.enum(["processing", "ready"]).default("ready"),
 });
 export type Attachment = z.infer<typeof Attachment>;
+
+/** What the app does with a file. The server only lets a browser open what isn't a download. */
+export function showAs({ type, state }: Pick<Attachment, "type" | "state">): "image" | "video" | "audio" | "download" {
+  if (state === "processing") return "download";
+  if (/^image\/(png|jpeg|gif|webp|avif)$/.test(type)) return "image";
+  if (/^video\/(mp4|webm)$/.test(type)) return "video";
+  return /^audio\/(mp4|mpeg|flac|wav|x-wav|ogg|webm)$/.test(type) ? "audio" : "download";
+}
 
 export const Reaction = z.object({ emoji: z.string(), userIds: z.array(z.string()) });
 export type Reaction = z.infer<typeof Reaction>;
@@ -375,7 +385,8 @@ export const Emoji = z
 
 export const OpenDmRequest = z.object({ userId: z.string() });
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+export const MAX_FILE_LABEL = "200 MB";
 
 const issueFields = {
   title: z.string().trim().min(1, "Give the issue a title").max(300),

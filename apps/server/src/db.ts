@@ -330,6 +330,9 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE code_repos ADD COLUMN live_sha TEXT;
   ALTER TABLE code_repos ADD COLUMN live_at INTEGER;
   `,
+  `
+  ALTER TABLE files ADD COLUMN state TEXT NOT NULL DEFAULT 'ready';
+  `,
 ];
 
 export function openDb(path: string): Db {

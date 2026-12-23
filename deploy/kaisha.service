@@ -6,7 +6,7 @@ After=network-online.target
 [Service]
 WorkingDirectory=%h/.local/share/kaisha/app/apps/server
 EnvironmentFile=%h/.config/kaisha/env
-Environment=KAISHA_DB=%h/.local/share/kaisha/data/kaisha.db PORT=8787 HOST=127.0.0.1
+Environment=KAISHA_DB=%h/.local/share/kaisha/data/kaisha.db PORT=8787 HOST=127.0.0.1 KAISHA_MEDIA_IMAGE=kaisha-media
 ExecStart=%h/.local/bin/node --disable-warning=ExperimentalWarning --import tsx src/main.ts
 Restart=always
 RestartSec=2

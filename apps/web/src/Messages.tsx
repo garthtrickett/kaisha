@@ -1,10 +1,10 @@
 /** Message rows and the scrolling timeline, shared by channels, threads and issue comments. */
 import { isPending, itemKey, selectTimeline, type KaishaClient, type TimelineItem } from "@kaisha/client";
-import type { Attachment, Message } from "@kaisha/protocol";
+import type { Message } from "@kaisha/protocol";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentTag } from "./AgentTag";
+import { Attached } from "./Attached";
 import { Body } from "./Body";
-import { fileSize } from "./format";
 import { useSelector } from "./useSelector";
 
 const REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
@@ -154,7 +154,7 @@ export const Row = memo(function Row({
           {item.body && <Body client={client} text={item.body} />}
           {live?.editedAt && <span className="edited">edited</span>}
           {item.attachments.map((a) => (
-            <File key={a.id} attachment={a} url={client.fileUrl(a)} />
+            <Attached key={a.id} file={a} url={client.fileUrl(a)} />
           ))}
         </>
       )}
@@ -248,20 +248,5 @@ function EditBox({ text, onDone }: { text: string; onDone: (text: string | null)
         Cancel
       </button>
     </div>
-  );
-}
-
-function File({ attachment: a, url }: { attachment: Attachment; url: string }) {
-  if (/^image\/(png|jpeg|gif|webp|avif)$/.test(a.type)) {
-    return (
-      <a className="image" href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={a.name} loading="lazy" />
-      </a>
-    );
-  }
-  return (
-    <a className="chip" href={url} download={a.name}>
-      {a.name} <span className="muted">{fileSize(a.size)}</span>
-    </a>
   );
 }

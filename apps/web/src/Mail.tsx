@@ -1,8 +1,9 @@
 import { ApiError, selectMailItem, type KaishaClient } from "@kaisha/client";
 import type { MailMessage, MailThread } from "@kaisha/protocol";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Attached } from "./Attached";
 import { Body } from "./Body";
-import { emailPage, fileSize, hasRemoteImages, replyRecipients, replySubject, splitAddresses, when } from "./format";
+import { emailPage, hasRemoteImages, replyRecipients, replySubject, splitAddresses, when } from "./format";
 import { useShortcut } from "./Issues";
 import { INBOX_URL, MAIL_URL, mailUrl } from "./route";
 import { useSelector } from "./useSelector";
@@ -163,9 +164,8 @@ function Message({ client, message: m, startOpen }: { client: KaishaClient; mess
           {m.attachments.length > 0 && (
             <div className="row">
               {m.attachments.map((a, i) => (
-                <a key={i} className="chip" href={client.mailAttachmentUrl(m, i)} download={a.name}>
-                  {a.name} <span className="muted">{fileSize(a.size)}</span>
-                </a>
+                // Only pictures: Gmail hands over a whole file at a time, which players can't work with.
+                <Attached key={i} file={{ ...a, type: /^image\//.test(a.type) ? a.type : "", state: "ready" }} url={client.mailAttachmentUrl(m, i)} />
               ))}
             </div>
           )}

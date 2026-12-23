@@ -5,8 +5,9 @@ import { getCookie } from "hono/cookie";
 import { requireUser, signedIn, viewerFor } from "./access";
 import { agentRoutes } from "./agents";
 import { authRoutes, listUsers, meRoutes, type AuthDeps, type AuthedEnv, type Viewer } from "./auth";
-import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
+import { canSeeMessage, changeStoredMessage, chatRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
+import { fileRoutes, mediaWork, type MediaTools } from "./files";
 import { githubRoutes, listCode, listRepos, type GitHubDeps } from "./github";
 import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
@@ -20,10 +21,16 @@ import { backlog, currentSeq } from "./sync";
 /** Under a minute, so nothing in between gives up on the connection first. */
 const MAX_WAIT_S = 50;
 
-export type AppDeps = AuthDeps & ChatDeps & SupportDeps & GitHubDeps & { mail: MailGateway };
+export type AppDeps = AuthDeps & ChatDeps & SupportDeps & GitHubDeps & { mail: MailGateway; media: MediaTools | null };
 
 export function createApp(deps: AppDeps) {
-  const { db } = deps;
+  const { db, live, filesDir, media } = deps;
+  const work = mediaWork({
+    db,
+    filesDir,
+    media,
+    announce: (file, write) => (file.messageId ? changeStoredMessage(db, live, file.messageId, write) : write()),
+  });
   const app = new Hono<AuthedEnv>();
 
   app.onError((err, c) => {
@@ -85,7 +92,7 @@ export function createApp(deps: AppDeps) {
       seq: currentSeq(db),
     });
   });
-  app.route("/api/files", fileRoutes(deps));
+  app.route("/api/files", fileRoutes({ db, filesDir, work, canSee: (file, userId) => file.messageId !== null && canSeeMessage(db, file.messageId, userId) }));
   app.route("/api/issues", issueRoutes(deps));
   app.route(
     "/api/inbox",

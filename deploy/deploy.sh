@@ -19,6 +19,8 @@ if ! cmp -s package-lock.json "$installed"; then
   cp package-lock.json "$installed"
 fi
 npm run build --silent
+# Quick unless it changed. Without it Kaisha still runs, and files stay as they were uploaded.
+docker build -q -t kaisha-media deploy/media >/dev/null || echo "Couldn't build the media tools, so the old ones stay."
 
 cp deploy/kaisha.service deploy/kaisha-backup.service deploy/kaisha-backup.timer "$units/"
 systemctl --user daemon-reload

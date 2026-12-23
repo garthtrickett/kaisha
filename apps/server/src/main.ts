@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseAllowed } from "./auth";
 import { openDb } from "./db";
 import { parseMailboxes } from "./email";
+import { dockerMedia } from "./files";
 import { createMailer } from "./mail";
 import { startServer } from "./server";
 
@@ -28,6 +29,7 @@ const { port } = await startServer({
   allowedEmails,
   devLogin,
   filesDir: resolve(process.env.KAISHA_FILES ?? resolve(dirname(dbPath), "files")),
+  media: process.env.KAISHA_MEDIA_IMAGE ? dockerMedia(process.env.KAISHA_MEDIA_IMAGE) : null,
   sendMail: createMailer(process.env.KAISHA_SMTP_URL, process.env.KAISHA_MAIL_FROM ?? "Kaisha <kaisha@localhost>"),
   support: {
     name: process.env.KAISHA_SUPPORT_NAME ?? "Support",

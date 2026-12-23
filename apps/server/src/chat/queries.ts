@@ -1,5 +1,6 @@
 import type { Channel, Message, Reaction, Unread } from "@kaisha/protocol";
 import { transaction, type Db } from "../db";
+import { ATTACHMENT_JSON } from "../files";
 import { newId } from "../id";
 import { recordEvent, type Broadcaster } from "../sync";
 import type { Place } from "./rules";
@@ -78,8 +79,8 @@ const MESSAGE_SELECT = `
     (SELECT COUNT(*) FROM messages r WHERE r.parent_id = m.id AND r.deleted_at IS NULL) AS reply_count,
     (SELECT json_group_array(json_object('emoji', emoji, 'userId', user_id))
        FROM (SELECT emoji, user_id FROM reactions WHERE message_id = m.id ORDER BY created_at, rowid)) AS reactions,
-    (SELECT json_group_array(json_object('id', id, 'name', name, 'type', type, 'size', size))
-       FROM (SELECT id, name, type, size FROM files WHERE message_id = m.id ORDER BY id)) AS attachments
+    (SELECT json_group_array(${ATTACHMENT_JSON})
+       FROM (SELECT * FROM files WHERE message_id = m.id ORDER BY id)) AS attachments
   FROM messages m`;
 
 /** Sorts after every id produced by newId (base36 + hex). */
@@ -210,6 +211,17 @@ export function changeMessage(
   });
   live.broadcast(recorded);
   return message;
+}
+
+export function canSeeMessage(db: Db, messageId: string, userId: string): boolean {
+  const message = getMessage(db, messageId);
+  return message !== null && channelFor(db, message.channelId, userId) !== null;
+}
+
+/** `changeMessage` for something that happened to a message by itself, like its video becoming ready. */
+export function changeStoredMessage(db: Db, live: Broadcaster, messageId: string, write: () => void): void {
+  const row = db.prepare("SELECT c.* FROM channels c JOIN messages m ON m.channel_id = c.id WHERE m.id = ?").get(messageId);
+  changeMessage(db, live, toStored(row as ChannelRow), messageId, write);
 }
 
 // --- Unread ---

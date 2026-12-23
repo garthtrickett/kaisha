@@ -170,7 +170,7 @@ describe("reading email", () => {
     expect(about.map((r) => r.audience)).toEqual([[me], [me]]);
   });
 
-  it("keeps HTML intact and only ever downloads attachments", async () => {
+  it("keeps HTML intact, and shows pictures but only downloads other attachments", async () => {
     const { a, add, call, thread } = await mailbox();
     add(incoming(1, { html: "<p>Héllo</p>" }));
     const [mail] = await thread("t1");
@@ -178,6 +178,9 @@ describe("reading email", () => {
     const res = await call(a, `/api/mail/messages/${mail!.id}/attachments/0`);
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
     expect(res.headers.get("content-disposition")).toMatch(/^attachment; .*1-0\.html$/);
+    const picture = await call(a, `/api/mail/messages/${mail!.id}/attachments/1`);
+    expect(picture.headers.get("content-type")).toBe("image/png");
+    expect(picture.headers.get("content-disposition")).toMatch(/^inline/);
   });
 
   it("pages through conversations", async () => {

@@ -7,6 +7,7 @@ import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
 import { createGitHub } from "../src/github";
+import type { MediaTools } from "../src/files";
 import type { MailGateway, OutgoingEmail, SendResult } from "../src/email";
 import type { Mail } from "../src/mail";
 import type { Notification } from "../src/push";
@@ -18,7 +19,7 @@ export function tempDir(): string {
   return dir;
 }
 
-export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch } = {}) {
+export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
@@ -32,9 +33,11 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; gith
     addressOf: () => "me@mail.test",
     changed: () => {},
     send: async (_userId, email) => (emails.push(email), sending.result),
-    attachment: async (_userId, uid, index) => ({ name: `${uid}-${index}.html`, type: "text/html", content: Buffer.from("<b>") }),
+    /** The first attachment is a page, the others are pictures. */
+    attachment: async (_userId, uid, index) =>
+      index ? { name: `${uid}-${index}.png`, type: "image/png", content: Buffer.from("pixels") } : { name: `${uid}-0.html`, type: "text/html", content: Buffer.from("<b>") },
   };
-  const filesDir = tempDir();
+  const filesDir = join(tempDir(), "files");
   const disconnected: string[] = [];
   const live: Broadcaster = {
     broadcast: (r) => {
@@ -49,6 +52,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; gith
     notify: (to, notification) => to.length && notified.push({ to, notification }),
     mail: mailGateway,
     github: createGitHub(opts.github ?? (async () => new Response("{}", { status: 404 }))),
+    media: opts.media ?? null,
     filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",

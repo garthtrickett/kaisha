@@ -1,7 +1,9 @@
 import type { Message } from "@kaisha/protocol";
-import { describe, expect, it } from "vitest";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 import { changeProblem, clampLimit, ftsQuery, notificationFor, notifyTargets, replyProblem, toPage } from "../src/chat/rules";
+import { mediaWork, type MediaTools } from "../src/files";
+import type { Probe } from "../src/files/rules";
 import { setup } from "./helpers";
 
 const msg = (over: Partial<Message> = {}): Message => ({
@@ -172,8 +174,8 @@ describe("notification rules", () => {
 });
 
 /** alice, bob and eve, with a DM open between alice and bob. */
-async function trio() {
-  const t = setup();
+async function trio(opts: Parameters<typeof setup>[0] = {}) {
+  const t = setup(opts);
   const [a, b, eve] = [await t.login("alice"), await t.login("bob"), await t.login("eve")];
   const snap = await (await t.call(a, "/api/snapshot")).json();
   const idOf = (name: string): string => snap.users.find((u: { name: string }) => u.name === name).id;
@@ -314,7 +316,98 @@ describe("files", () => {
       method: "POST",
       headers: { cookie, "content-type": type },
       body: data,
-    });
+      duplex: "half",
+    } as RequestInit);
+
+  /** Tools that find `streams` in a file, and convert it by writing "converted". Each waits for `go`. */
+  function tools(streams: Probe["streams"] | "broken") {
+    const waiting: (() => void)[] = [];
+    const asked: string[] = [];
+    const media: MediaTools = {
+      probe: async () => {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        if (streams === "broken") throw new Error("Invalid data");
+        return { streams };
+      },
+      convert: async (_path, to, args) => {
+        asked.push(args.join(" "));
+        writeFileSync(to, "converted");
+      },
+    };
+    return { media, asked, go: () => vi.waitFor(() => (expect(waiting).not.toEqual([]), waiting.shift()!())) };
+  }
+
+  it("sends a video straight away, and plays it once it's converted", async () => {
+    const { media, asked, go } = tools([{ codec_type: "video", codec_name: "hevc", pix_fmt: "yuv420p10le" }, { codec_type: "audio", codec_name: "aac" }]);
+    const { app, call, a, b, eve, dm, frames } = await trio({ media });
+    const { attachment } = await (await upload(app, a, "from a phone", "video/quicktime", "IMG_1.MOV")).json();
+    expect(attachment).toMatchObject({ name: "IMG_1.MOV", state: "processing" });
+    const { message } = await (await call(a, `/api/channels/${dm}/messages`, { body: "", clientId: "v1", attachmentIds: [attachment.id] })).json();
+    expect(message.attachments[0].state).toBe("processing");
+
+    await go();
+    const now = async () => (await (await call(b, `/api/messages/${message.id}`)).json()).message;
+    await expect.poll(async () => (await now()).attachments).toEqual([{ id: attachment.id, name: "IMG_1.mp4", type: "video/mp4", size: 9, state: "ready" }]);
+    expect(asked[0]).toContain("-c:v libx264");
+    expect(asked[0]).toContain("-c:a copy");
+    expect((await now()).version).toBe(message.version + 1);
+    expect(frames.at(-1)).toMatchObject({ event: { type: "message.updated", message: { id: message.id } } });
+    const got = await call(b, `/api/files/${attachment.id}`);
+    expect(got.headers.get("content-type")).toBe("video/mp4");
+    expect(await got.text()).toBe("converted");
+    expect((await call(eve, `/api/files/${attachment.id}`)).status).toBe(404);
+  });
+
+  it("offers what it can't convert as a download, and carries on with the next", async () => {
+    const { media, go } = tools("broken");
+    const { app, call, a, ch } = await trio({ media });
+    const ids: string[] = [];
+    for (const name of ["one.mp4", "two.mp4"]) ids.push((await (await upload(app, a, "not a video", "video/mp4", name)).json()).attachment.id);
+    const { message } = await (await call(a, `/api/channels/${ch}/messages`, { body: "", clientId: "v1", attachmentIds: ids })).json();
+    await go();
+    await go();
+    const states = async () => (await (await call(a, `/api/messages/${message.id}`)).json()).message.attachments;
+    const asIs = { type: "application/octet-stream", state: "ready", size: 11 };
+    await expect.poll(states).toMatchObject([{ ...asIs, name: "one.mp4" }, { ...asIs, name: "two.mp4" }]);
+  });
+
+  it("leaves nothing behind when a video is deleted while it's converted", async () => {
+    const { media, go } = tools([{ codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" }]);
+    const { app, call, a, ch, filesDir } = await trio({ media });
+    const { attachment } = await (await upload(app, a, "x", "video/mp4", "a.mp4")).json();
+    const { message } = await (await call(a, `/api/channels/${ch}/messages`, { body: "", clientId: "v1", attachmentIds: [attachment.id] })).json();
+    await call(a, `/api/messages/${message.id}`, undefined, "DELETE");
+    await go();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(readdirSync(filesDir)).toEqual([]);
+  });
+
+  it("finishes after a restart what it was converting", async () => {
+    const { media, go } = tools([{ codec_type: "audio", codec_name: "opus" }]);
+    const { app, a, db, filesDir } = await trio({ media });
+    const { attachment } = await (await upload(app, a, "x", "audio/webm;codecs=opus", "note.webm")).json();
+    const again = tools([{ codec_type: "audio", codec_name: "opus" }]);
+    mediaWork({ db, filesDir, media: again.media, announce: (_file, write) => write() });
+    await again.go();
+    await expect.poll(() => db.prepare("SELECT name, type, state FROM files WHERE id = ?").get(attachment.id)).toEqual({ name: "note.m4a", type: "audio/mp4", state: "ready" });
+    await go();
+  });
+
+  it("hands over the part a player asks for", async () => {
+    const { app, call, a } = await trio();
+    const { attachment } = await (await upload(app, a, "0123456789", "video/mp4", "a.mp4")).json();
+    const part = async (range: string) => {
+      const res = await app.request(`/api/files/${attachment.id}`, { headers: { cookie: a, range } });
+      return [res.status, res.headers.get("content-range"), res.headers.get("content-length"), await res.text()];
+    };
+    expect(await part("bytes=0-1")).toEqual([206, "bytes 0-1/10", "2", "01"]);
+    expect(await part("bytes=7-")).toEqual([206, "bytes 7-9/10", "3", "789"]);
+    expect(await part("bytes=-2")).toEqual([206, "bytes 8-9/10", "2", "89"]);
+    expect(await part("bytes=5-99")).toEqual([206, "bytes 5-9/10", "5", "56789"]);
+    expect((await part("bytes=10-")).slice(0, 2)).toEqual([416, "bytes */10"]);
+    expect((await part("bytes=0-1,4-5"))[0]).toBe(200);
+    expect((await call(a, `/api/files/${attachment.id}`)).headers.get("accept-ranges")).toBe("bytes");
+  });
 
   it("attaches uploads to a message, visible only where the message is", async () => {
     const { app, call, a, b, eve, dm, filesDir } = await trio();
@@ -323,7 +416,7 @@ describe("files", () => {
 
     const body = { body: "", clientId: "f1", attachmentIds: [attachment.id] };
     const { message } = await (await call(a, `/api/channels/${dm}/messages`, body)).json();
-    expect(message.attachments).toEqual([{ id: attachment.id, name: "a.png", type: "image/png", size: 6 }]);
+    expect(message.attachments).toEqual([{ id: attachment.id, name: "a.png", type: "image/png", size: 6, state: "ready" }]);
     const got = await call(b, `/api/files/${attachment.id}`);
     expect(await got.text()).toBe("pixels");
     expect((await call(eve, `/api/files/${attachment.id}`)).status).toBe(404);
@@ -352,7 +445,10 @@ describe("files", () => {
     expect((await sendWith(a, "2")).status).toBe(201);
     expect((await sendWith(a, "3")).status).toBe(400);
     expect((await upload(app, a, "")).status).toBe(400);
-    expect((await upload(app, a, new Uint8Array(25 * 1024 * 1024 + 1))).status).toBe(413);
+    const megabyte = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const endless = new ReadableStream({ pull: (to) => (sent++ < 300 ? to.enqueue(megabyte) : to.close()) });
+    expect((await upload(app, a, endless)).status).toBe(413);
     expect(readdirSync(filesDir)).toEqual([attachment.id]);
   });
 });

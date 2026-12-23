@@ -14,12 +14,12 @@ import { Hono } from "hono";
 import { activeUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { searchThreads } from "../email";
+import { attachFiles, removeFromDisk, unattachable } from "../files";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import { deliver } from "../inbox";
 import type { Notify } from "../push";
 import { recordEvent, type Broadcaster } from "../sync";
-import { attachFiles, removeFromDisk, unattachable } from "./files";
 import {
   changeMessage,
   channelByName,
