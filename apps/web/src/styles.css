@@ -133,6 +133,8 @@ time, .edited { color: var(--muted); font-size: 12px; }
 .message .chip { margin: 4px 6px 4px 0; padding: 5px 9px; }
 .image { display: block; width: fit-content; margin: 4px 0; }
 .image img { display: block; max-width: min(360px, 100%); max-height: 280px; border-radius: 6px; border: 1px solid var(--border); }
+.player { display: block; max-width: min(480px, 100%); max-height: 360px; margin: 4px 0; border-radius: 6px; }
+audio.player { width: 340px; }
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .reactions button { padding: 1px 7px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); font-size: 12px; }
 .reactions button.mine { border-color: var(--accent); }

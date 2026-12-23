@@ -10,8 +10,9 @@ import { WebSocketServer } from "ws";
 import { viewerFor } from "./access";
 import { createApp, type AppDeps } from "./app";
 import { revokeDisallowedSessions } from "./auth";
-import { deleteAbandonedFiles, ensureDefaultChannel } from "./chat";
+import { ensureDefaultChannel } from "./chat";
 import { connectGmail, type Mailbox } from "./email";
+import { deleteAbandonedFiles } from "./files";
 import { catchUp, createGitHub } from "./github";
 import { createNotify } from "./push";
 import { Hub } from "./sync";
@@ -85,6 +86,8 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
     const server = serve({ fetch: app.fetch, port: opts.port, hostname: opts.host }, (info) =>
       resolve({ server, port: info.port }),
     ) as Server;
+
+    server.requestTimeout = 60 * 60_000; // a long video over a phone connection
 
     server.on("upgrade", (req, socket, head) => {
       const reject = (status: string) => {

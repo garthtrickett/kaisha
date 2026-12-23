@@ -1,5 +1,5 @@
 /** Email slice: the user's own mailbox. Private to its owner, and to agents they've let in. */
-import { SendMailRequest, type MailThreadsResponse } from "@kaisha/protocol";
+import { SendMailRequest, showAs, type MailThreadsResponse } from "@kaisha/protocol";
 import { Hono, type Context } from "hono";
 import type { AuthedEnv } from "../auth";
 import type { Db } from "../db";
@@ -46,13 +46,14 @@ export function mailRoutes({ db, live, mail }: { db: Db; live: Broadcaster; mail
       if (!source) throw new HttpError(404, "Email not found");
       const file = await mail.attachment(me, source.uid, Number(c.req.param("index")));
       if (!file) throw new HttpError(502, "Couldn't get that from Gmail. Try again in a minute.");
-      // From a stranger, so it's only ever a download, never a page on our own address.
+      // From a stranger, so it's only ever a picture or a download, never a page on our own address.
+      const isPicture = showAs({ type: file.type, state: "ready" }) === "image";
       return c.body(new Uint8Array(file.content), 200, {
-        "content-type": "application/octet-stream",
-        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(Buffer.from(file.name).toString())}`,
+        "content-type": isPicture ? file.type : "application/octet-stream",
+        "content-disposition": `${isPicture ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(Buffer.from(file.name).toString())}`,
         "x-content-type-options": "nosniff",
         "content-security-policy": "default-src 'none'; sandbox",
-        "cache-control": "private, no-store",
+        "cache-control": "private, max-age=86400", // Gmail takes a while to hand them over
       });
     })
 

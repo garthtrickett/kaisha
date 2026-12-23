@@ -1,5 +1,5 @@
 import { selectTeam, type KaishaClient } from "@kaisha/client";
-import { MAX_FILE_BYTES, type Attachment } from "@kaisha/protocol";
+import { MAX_FILE_BYTES, MAX_FILE_LABEL, type Attachment } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { completeMention, matchUsers, mentionBeingTyped } from "./format";
 import { useSelector } from "./useSelector";
@@ -73,7 +73,7 @@ export function Composer({
   const addFiles = (files: Iterable<File>) => {
     for (const file of files) {
       if (file.size > MAX_FILE_BYTES) {
-        client.notify(`${file.name} is too big. Files can be up to 25 MB.`);
+        client.notify(`${file.name} is too big. Files can be up to ${MAX_FILE_LABEL}.`);
         continue;
       }
       const key = nextKey++;
