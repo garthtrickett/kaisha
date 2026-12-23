@@ -7,6 +7,7 @@ import type {
   Attachment,
   Channel,
   CodeChange,
+  CodeRepo,
   Company,
   Contact,
   Conversation,
@@ -82,6 +83,8 @@ export type State = Readonly<{
   mailbox: string | null;
   /** Branches and commits, by which issues they're for. */
   code: Readonly<Record<string, CodeChange>>;
+  /** The repositories the team works in, by name. */
+  repos: Readonly<Record<string, CodeRepo>>;
   /** Loaded email conversations, oldest message first. */
   mail: Readonly<Record<string, readonly MailMessage[]>>;
   /** Loaded conversations that have changed on the server since. */
@@ -124,6 +127,7 @@ export const initialState: State = {
   inbox: {},
   mailbox: null,
   code: {},
+  repos: {},
   mail: {},
   staleMail: [],
   mailRevision: 0,
@@ -207,6 +211,7 @@ export function present(state: State, p: Proposal): State {
         inbox: byId(p.snapshot.inbox.items),
         mailbox: p.snapshot.mailbox,
         code: byId(p.snapshot.code),
+        repos: Object.fromEntries(p.snapshot.repos.map((r) => [r.name, r])),
         companies: byId(p.snapshot.companies),
         contacts: byId(p.snapshot.contacts),
         conversations: byId(p.snapshot.conversations),
@@ -396,6 +401,10 @@ function applyEvent(state: State, event: ServerEvent): State {
       return acceptConversation(state, event.conversation);
     case "support.message":
       return acceptSupport(state, [event.message]);
+    case "repo.saved": {
+      const { repo } = event;
+      return { ...state, repos: { ...state.repos, [repo.name]: newest(state.repos[repo.name], repo) } };
+    }
     case "code.saved": {
       const { change } = event;
       return { ...state, code: { ...state.code, [change.id]: newest(state.code[change.id], change) } };
@@ -637,7 +646,7 @@ function isOnScreen(s: State, item: InboxItem): boolean {
       const id = item.cause.conversationId;
       return s.openConversationId === id && s.loadedConversations.includes(id);
     }
-    if (item.cause.kind === "checks") return false; // seeing the issue isn't seeing what failed
+    if (item.cause.kind === "checks" || item.cause.kind === "main") return false; // seeing the issue isn't seeing what failed
     const id = item.cause.mailThreadId;
     return s.openMailId === id && s.mail[id] !== undefined && !s.staleMail.includes(id);
   }

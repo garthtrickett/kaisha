@@ -1,12 +1,12 @@
 /** Code changes in the database, and what they set off. */
-import { ISSUE_PREFIX, type CodeChange } from "@kaisha/protocol";
-import { getUser } from "../auth";
+import { ISSUE_PREFIX, type CodeChange, type CodeRepo } from "@kaisha/protocol";
+import { activeUsers, getUser } from "../auth";
 import { transaction, type Db } from "../db";
 import { deliver, finishForAll } from "../inbox";
 import { issueByNumber, issueWatchers, setIssueStatus } from "../issues";
 import type { Notification } from "../push";
 import { recordEvent, type Recorded } from "../sync";
-import { afterPush, type NewChange, type Push } from "./rules";
+import { afterPush, mainAfter, type NewChange, type Push } from "./rules";
 
 type Row = Omit<CodeChange, "issues" | "by" | "landing"> & { issues: string; pushed_by: string; landing: string | null };
 const toChange = ({ pushed_by, issues, landing, ...r }: Row): CodeChange => ({
@@ -43,7 +43,32 @@ export function saveChange(db: Db, c: NewChange): Recorded {
   return recordEvent(db, { type: "code.saved", change: { ...c, version } });
 }
 
+type RepoRow = Omit<CodeRepo, "by"> & { pushed_by: string };
+const toRepo = ({ pushed_by, ...r }: RepoRow): CodeRepo => ({ ...r, by: pushed_by });
+
+export const listRepos = (db: Db): CodeRepo[] => (db.prepare("SELECT * FROM code_repos ORDER BY name").all() as RepoRow[]).map(toRepo);
+
+export const getRepo = (db: Db, name: string): CodeRepo | null => listRepos(db).find((r) => r.name === name) ?? null;
+
+/** Repositories that have had code for an issue, but whose main branch we know nothing of yet. */
+export const unknownRepos = (db: Db): string[] =>
+  (db.prepare("SELECT DISTINCT repo FROM code_changes WHERE repo NOT IN (SELECT name FROM code_repos)").all() as { repo: string }[]).map((r) => r.repo);
+
+/** Call inside a transaction, then broadcast the result after commit. */
+export function saveRepo(db: Db, r: Omit<CodeRepo, "version">): Recorded {
+  const { version } = db
+    .prepare(
+      `INSERT INTO code_repos (name, version, branch, sha, title, pushed_by, at, checks) VALUES (?, 1, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET version = version + 1, branch = excluded.branch, sha = excluded.sha, title = excluded.title,
+         pushed_by = excluded.pushed_by, at = excluded.at, checks = excluded.checks
+       RETURNING version`,
+    )
+    .get(r.name, r.branch, r.sha, r.title, r.by, r.at, r.checks) as { version: number };
+  return recordEvent(db, { type: "repo.saved", repo: { ...r, version } });
+}
+
 const subjectOf = (c: Pick<CodeChange, "id">) => `code:${c.id}`;
+const mainSubject = (repo: string) => `main:${repo}`;
 
 export function takePush(db: Db, push: Push): readonly Recorded[] {
   return transaction(db, () => {
@@ -54,7 +79,11 @@ export function takePush(db: Db, push: Push): readonly Recorded[] {
         const issue = issueByNumber(db, n)!;
         return from.includes(issue.status) ? [setIssueStatus(db, issue, to)] : [];
       });
+    const main = mainAfter(push);
+    const isOurs = known.length > 0 || changes.length > 0;
+    const isNews = main && isOurs && main.at >= (getRepo(db, main.name)?.at ?? 0) && main.sha !== getRepo(db, main.name)?.sha;
     return [
+      ...(isNews ? [saveRepo(db, main)] : []),
       ...changes.map((c) => saveChange(db, c)),
       ...changes.filter((c) => c.state === "deleted").flatMap((c) => finishForAll(db, subjectOf(c))),
       ...move(started, ["backlog", "todo"], "in_progress"),
@@ -92,8 +121,24 @@ export function takeChecks(db: Db, change: CodeChange, checks: CodeChange["check
     // What failed doesn't land, even if it passes when run again: someone should look first.
     const recorded = [saveChange(db, { ...change, checks, landing: checks === "failed" && change.state === "open" ? null : change.landing })];
     if (checks === "passed") return { recorded: [...recorded, ...finishForAll(db, subjectOf(change))], told: [] };
-    if (checks !== "failed") return { recorded, told: [] };
+    // Once landed it's the main branch that's broken, which everyone hears about.
+    if (checks !== "failed" || change.state === "landed") return { recorded, told: [] };
     const stuck = tellStuck(db, change, "tests");
     return { recorded: [...recorded, ...stuck.recorded], told: stuck.told };
+  });
+}
+
+/** Everyone hears that a main branch broke: until it's fixed nobody can land. So do the agents whose code just did. */
+export function takeMainChecks(db: Db, repo: CodeRepo, checks: CodeRepo["checks"]): Effects {
+  if (repo.checks === checks) return { recorded: [], told: [] };
+  return transaction(db, () => {
+    const recorded = [saveRepo(db, { ...repo, checks })];
+    if (checks === "passed") return { recorded: [...recorded, ...finishForAll(db, mainSubject(repo.name))], told: [] };
+    if (checks !== "failed") return { recorded, told: [] };
+    const landers = codeAt(db, repo.name, repo.sha).flatMap((c) => (c.landing ? [c.landing.by] : []));
+    const to = activeUsers(db).filter((u) => u.agentOf === null || landers.includes(u.id)).map((u) => u.id);
+    const cause = { kind: "main" as const, repo: repo.name, title: repo.title, by: repo.by, url: `https://github.com/${repo.name}/commit/${repo.sha}/checks` };
+    const notification: Notification = { title: `${repo.branch} is broken in ${repo.name}`, body: `${repo.title} · ${repo.by}`, url: "/#/inbox", tag: mainSubject(repo.name) };
+    return { recorded: [...recorded, ...to.map((userId) => deliver(db, { userId, subject: mainSubject(repo.name), about: { cause } }))], told: [{ to, notification }] };
   });
 }

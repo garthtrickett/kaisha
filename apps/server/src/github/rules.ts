@@ -1,5 +1,5 @@
 /** Pure: what a push or a test result means for our issues. */
-import { ISSUE_PREFIX, type CodeChange } from "@kaisha/protocol";
+import { ISSUE_PREFIX, type CodeChange, type CodeRepo } from "@kaisha/protocol";
 import { z } from "zod";
 
 // --- What GitHub sends, as far as we use it ---
@@ -44,7 +44,7 @@ export const issuesIn = (text: string): number[] => numbers(text, NAMED);
 export const issuesFixedIn = (text: string): number[] => numbers(text, `\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+${NAMED}`);
 
 const unique = (list: readonly number[]): number[] => [...new Set(list)];
-const firstLine = (text: string): string => text.split("\n", 1)[0]!.slice(0, 200);
+export const firstLine = (text: string): string => text.split("\n", 1)[0]!.slice(0, 200);
 
 // --- What a push does ---
 
@@ -111,6 +111,13 @@ function afterLanding(push: Push, branch: string, at: number, known: readonly Co
     return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at, landing: null }];
   });
   return { changes: [...landed, ...direct], started: [], finished: unique(push.commits.flatMap((c) => issuesFixedIn(c.message))).filter(isIssue) };
+}
+
+/** How a push leaves the main branch, or null if it isn't about that. */
+export function mainAfter(push: Push): Omit<CodeRepo, "version"> | null {
+  const { full_name: name, default_branch: branch, pushed_at } = push.repository;
+  if (push.ref !== `refs/heads/${branch}` || push.deleted) return null;
+  return { name, branch, sha: push.after, title: firstLine(push.head_commit?.message ?? ""), by: push.pusher.name, at: pushed_at * 1000, checks: "none" };
 }
 
 // --- What tests do ---

@@ -16,7 +16,7 @@ import type { Broadcaster } from "../sync";
 import { getApp, GitHubError, saveApp, type Delivery, type GitHub } from "./api";
 import { advance } from "./land";
 import { Push, resultOf } from "./rules";
-import { codeAt, getChange, saveChange, takeChecks, takePush, type Effects } from "./store";
+import { codeAt, getChange, getRepo, saveChange, saveRepo, takeChecks, takeMainChecks, takePush, unknownRepos, type Effects } from "./store";
 
 export interface GitHubDeps {
   db: Db;
@@ -73,9 +73,11 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
     const { full_name: repo } = event.repository;
     const { head_sha: sha } = event.check_run;
     const app = getApp(db);
-    if (!app || !codeAt(db, repo, sha).length) return;
+    const isMain = () => getRepo(db, repo)?.sha === sha;
+    if (!app || (!codeAt(db, repo, sha).length && !isMain())) return;
     // The event is about one of possibly many, and may arrive out of order. GitHub knows how they all are.
     const result = resultOf(await (await github.repo(app, repo)).checkRuns(sha));
+    if (isMain()) apply(takeMainChecks(db, getRepo(db, repo)!, result));
     for (const change of codeAt(db, repo, sha)) {
       apply(takeChecks(db, change, result));
       if (result === "passed" && change.landing && change.state === "open") await advance({ db, github, apply }, app, change.id);
@@ -93,6 +95,7 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
       if (event === "push") {
         const push = Push.parse(JSON.parse(body));
         await inTurn(() => apply({ recorded: takePush(db, push), told: [] }));
+        void meetRepos({ db, live, github }).catch((err: unknown) => console.error("Could not look at a main branch:", err));
       }
       if (event === "check_run") {
         const run = CheckRunEvent.parse(JSON.parse(body));
@@ -170,9 +173,23 @@ export function missed(deliveries: readonly Delivery[]): number[] {
     .reverse(); // oldest first
 }
 
+/** Looks at the main branch of repositories the team has just begun using. */
+async function meetRepos({ db, live, github }: Pick<GitHubDeps, "db" | "live" | "github">): Promise<void> {
+  const app = getApp(db);
+  if (!app) return;
+  for (const name of unknownRepos(db)) {
+    const repo = await github.repo(app, name);
+    const branch = await repo.mainBranch();
+    const [commit, runs] = await Promise.all([repo.commit(branch), repo.checkRuns(`heads/${branch}`)]);
+    if (getRepo(db, name)) continue; // a push told us meanwhile
+    live.broadcast(transaction(db, () => saveRepo(db, { name, branch, ...commit, checks: resultOf(runs) })));
+  }
+}
+
 /** GitHub tries once, so whatever happened while we were down has to be asked for. */
-export async function catchUp({ db, github }: Pick<GitHubDeps, "db" | "github">): Promise<void> {
+export async function catchUp({ db, live, github }: Pick<GitHubDeps, "db" | "live" | "github">): Promise<void> {
   const app = getApp(db);
   if (!app) return;
   for (const id of missed(await github.deliveries(app))) await github.redeliver(app, id);
+  await meetRepos({ db, live, github });
 }

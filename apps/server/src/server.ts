@@ -62,7 +62,7 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
   const github = createGitHub(fetch);
   const app = createApp({ ...opts, live: hub, mail, github, notify: createNotify(db, opts.appUrl) });
 
-  const askForMissed = () => void catchUp({ db, github }).catch((err: unknown) => console.error("Could not catch up with GitHub:", err));
+  const askForMissed = () => void catchUp({ db, live: hub, github }).catch((err: unknown) => console.error("Could not catch up with GitHub:", err));
   setTimeout(askForMissed, 5000).unref(); // once we can take what it sends
   setInterval(askForMissed, 60 * 60_000).unref();
 

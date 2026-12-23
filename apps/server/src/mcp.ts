@@ -121,6 +121,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   const end = `(item ${itemRef(item)})`;
   if (!("channelId" in item)) {
     const { cause } = item;
+    if (cause.kind === "main") return `The main branch of ${cause.repo} is broken, since "${cause.title}" by ${cause.by}: ${cause.url} ${end}`;
     if (cause.kind === "checks") return `${cause.problem === "tests" ? "Tests failed on" : "Conflicts with the main branch:"} ${cause.branch} in ${cause.repo}, for ${ISSUE_PREFIX}-${cause.issueNumber}: ${cause.url} ${end}`;
     return cause.kind === "support" ? `Customer request ${cause.conversationId}, ${cause.title}: ${cause.preview} ${end}` : `Email from ${cause.from}: ${cause.subject} ${end}`;
   }
@@ -169,7 +170,7 @@ const instructions = (s: Snapshot, access: AgentAccess): string => {
 
 Use it when they mention Kaisha, an issue like ${ISSUE_PREFIX}-1, their issues, or telling the team something. Before opening an issue, search for one that's already there. When you work on an issue, set it to in_progress, and when it's finished set it to done with a comment saying what was done. Don't post in channels unless asked: everyone sees it.
 
-Work on short branches that land on the main branch within a day. To start an issue: assign it to yourself, then \`git fetch origin && git switch -c kai-7 origin/main\` (in a worktree if others use that checkout). Name the branch kai-7 and nothing more, as the title may be private. Push early: that sets it to in_progress, and get_issue shows the branch and its test results. When the work is done and pushed, land_branch puts it on the main branch and finishes the issue. Never merge or push to the main branch yourself for an issue. If the repository isn't connected to Kaisha, do these steps in git and update the issue by hand.
+Work on short branches that land on the main branch within a day. To start an issue: assign it to yourself, then \`git fetch origin && git switch -c kai-7 origin/main\` (in a worktree if others use that checkout). Name the branch kai-7 and nothing more, as the title may be private. Push early: that sets it to in_progress, and get_issue shows the branch and its test results. When the work is done and pushed, land_branch puts it on the main branch and finishes the issue. If a main branch is broken, fixing it comes before anything else there. Never merge or push to the main branch yourself for an issue. If the repository isn't connected to Kaisha, do these steps in git and update the issue by hand.
 ${access.support === "none" ? "" : `
 Customers' requests for help are here too. You draft replies and a person sends them. Say only what you know to be true, and don't promise dates or features. Leave patients' details out of everything you write.
 `}

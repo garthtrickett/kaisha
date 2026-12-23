@@ -12,6 +12,10 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
     if (item.cause.kind === "support") {
       return { title: item.cause.title, preview: item.cause.preview, url: supportUrl(item.cause.conversationId) };
     }
+    if (item.cause.kind === "main") {
+      const { repo, title, by, url } = item.cause;
+      return { title: `The main branch is broken in ${repo}`, preview: `${title} · ${by}`, url };
+    }
     if (item.cause.kind === "checks") {
       const { branch, repo, issueNumber, problem } = item.cause;
       const about = Object.values(s.issues).find((i) => i.number === issueNumber)?.title ?? "";

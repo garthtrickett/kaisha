@@ -309,6 +309,18 @@ const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE code_changes ADD COLUMN landing TEXT; -- JSON
   `,
+  `
+  CREATE TABLE code_repos (
+    name TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    branch TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    title TEXT NOT NULL,
+    pushed_by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    checks TEXT NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

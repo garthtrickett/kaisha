@@ -27,7 +27,7 @@ const snapshot: Snapshot = {
   issues: [],
   unread: {},
   inbox: { items: [], messages: [] },
-  mailbox: null, companies: [], contacts: [], conversations: [], code: [],
+  mailbox: null, companies: [], contacts: [], conversations: [], code: [], repos: [],
   seq: 10,
 };
 
