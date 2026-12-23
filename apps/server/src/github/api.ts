@@ -46,7 +46,7 @@ function appToken({ client_id, pem }: App, now: number): string {
 }
 
 export function createGitHub(fetchImpl: typeof fetch) {
-  async function call<T extends z.ZodType>(path: string, schema: T, token: string | null, method = "GET"): Promise<z.infer<T>> {
+  async function call<T extends z.ZodType>(path: string, schema: T, token: string | null, method = "GET", body?: unknown): Promise<z.infer<T>> {
     const res = await fetchImpl(API + path, {
       method,
       headers: {
@@ -55,6 +55,7 @@ export function createGitHub(fetchImpl: typeof fetch) {
         "x-github-api-version": "2022-11-28",
         ...(token && { authorization: `Bearer ${token}` }),
       },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(8000), // GitHub itself waits ten seconds for us
     });
     const data: unknown = await res.json().catch(() => null);
@@ -85,9 +86,29 @@ export function createGitHub(fetchImpl: typeof fetch) {
       return lists.flatMap((l) => l.repositories.map((r) => ({ name: r.full_name, private: r.private })));
     },
 
-    async checkRuns(app: App, installationId: number, repo: string, sha: string): Promise<CheckRun[]> {
-      const path = `/repos/${repo}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`;
-      return (await call(path, z.object({ check_runs: z.array(CheckRun) }), await installationToken(app, installationId))).check_runs;
+    /** One repository, as the app installed there. */
+    async repo(app: App, name: string) {
+      const { id } = await call(`/repos/${name}/installation`, z.object({ id: z.number() }), appToken(app, Date.now()));
+      const token = await installationToken(app, id);
+      const at = <T extends z.ZodType>(path: string, schema: T, method?: string, body?: unknown) => call(`/repos/${name}${path}`, schema, token, method, body);
+      const inPath = (branch: string) => branch.split("/").map(encodeURIComponent).join("/");
+      return {
+        mainBranch: async () => (await at("", z.object({ default_branch: z.string() }))).default_branch,
+        /** `ref` is a commit, or "heads/<branch>". */
+        checkRuns: async (ref: string) => (await at(`/commits/${inPath(ref)}/check-runs?per_page=100`, z.object({ check_runs: z.array(CheckRun) }))).check_runs,
+        head: async (branch: string) => (await at(`/git/ref/heads/${inPath(branch)}`, z.object({ object: z.object({ sha: z.string() }) }))).object.sha,
+        compare: (base: string, sha: string) => at(`/compare/${inPath(base)}...${sha}`, z.object({ ahead_by: z.number(), behind_by: z.number() })),
+        /** Merges `head` into the branch `base`. Null if they conflict. */
+        merge: async (base: string, head: string, commit_message: string): Promise<string | null> => {
+          try {
+            return (await at("/merges", z.object({ sha: z.string() }), "POST", { base, head, commit_message })).sha;
+          } catch (err) {
+            if (err instanceof GitHubError && err.status === 409) return null;
+            throw err;
+          }
+        },
+        deleteBranch: (branch: string) => at(`/git/refs/heads/${inPath(branch)}`, z.unknown(), "DELETE"),
+      };
     },
 
     deliveries: (app: App) => call("/app/hook/deliveries?per_page=100", z.array(Delivery), appToken(app, Date.now())),

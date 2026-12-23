@@ -4,18 +4,19 @@
  * on GitHub; we keep only which branch or commit belongs to which issue.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { GitHubSetup, GitHubStatus } from "@kaisha/protocol";
+import { LandRequest, type GitHubSetup, type GitHubStatus } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthedEnv } from "../auth";
-import type { Db } from "../db";
-import { HttpError } from "../http";
+import { transaction, type Db } from "../db";
+import { HttpError, parseBody } from "../http";
 import { newToken } from "../id";
 import type { Notify } from "../push";
 import type { Broadcaster } from "../sync";
 import { getApp, GitHubError, saveApp, type Delivery, type GitHub } from "./api";
+import { advance } from "./land";
 import { Push, resultOf } from "./rules";
-import { codeAt, takeChecks, takePush } from "./store";
+import { codeAt, getChange, saveChange, takeChecks, takePush, type Effects } from "./store";
 
 export interface GitHubDeps {
   db: Db;
@@ -31,7 +32,6 @@ const EVENTS = ["push", "check_run"];
 const CheckRunEvent = z.object({
   check_run: z.object({ head_sha: z.string() }),
   repository: z.object({ full_name: z.string() }),
-  installation: z.object({ id: z.number() }),
 });
 
 const manifest = (appUrl: string) => ({
@@ -57,21 +57,30 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
   /** Who has gone to GitHub to make the app. Only they know this, so it's proof enough when they're sent back. */
   const setups = new Map<string, number>();
 
+  const apply = ({ recorded, told }: Effects) => {
+    recorded.forEach((r) => live.broadcast(r));
+    told.forEach((t) => notify(t.to, t.notification));
+  };
+  /** One thing at a time, so an older answer never replaces a newer one and only one branch lands at once. */
+  let last: Promise<unknown> = Promise.resolve();
+  function inTurn<T>(work: () => T | Promise<T>): Promise<T> {
+    const turn = last.then(work);
+    last = turn.catch(() => {});
+    return turn;
+  }
+
   async function takeCheckRun(event: z.infer<typeof CheckRunEvent>): Promise<void> {
     const { full_name: repo } = event.repository;
     const { head_sha: sha } = event.check_run;
     const app = getApp(db);
     if (!app || !codeAt(db, repo, sha).length) return;
     // The event is about one of possibly many, and may arrive out of order. GitHub knows how they all are.
-    const result = resultOf(await github.checkRuns(app, event.installation.id, repo, sha));
+    const result = resultOf(await (await github.repo(app, repo)).checkRuns(sha));
     for (const change of codeAt(db, repo, sha)) {
-      const { recorded, told } = takeChecks(db, change, result);
-      recorded.forEach((r) => live.broadcast(r));
-      told.forEach((t) => notify(t.to, t.notification));
+      apply(takeChecks(db, change, result));
+      if (result === "passed" && change.landing && change.state === "open") await advance({ db, github, apply }, app, change.id);
     }
   }
-  /** One at a time, so an older answer never replaces a newer one. */
-  let checking: Promise<void> = Promise.resolve();
 
   /** What GitHub, and people it sends back, call. None of it is behind our sign-in. */
   const open = new Hono()
@@ -80,12 +89,14 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
       const body = await c.req.text();
       if (!app || !isSigned(app.webhook_secret, body, c.req.header("x-hub-signature-256"))) throw new HttpError(401, "Wrong signature");
       const event = c.req.header("x-github-event");
-      if (event === "push") takePush(db, Push.parse(JSON.parse(body))).forEach((r) => live.broadcast(r));
+      // A failure tells GitHub it wasn't delivered, and we ask for it again later.
+      if (event === "push") {
+        const push = Push.parse(JSON.parse(body));
+        await inTurn(() => apply({ recorded: takePush(db, push), told: [] }));
+      }
       if (event === "check_run") {
-        const parsed = CheckRunEvent.parse(JSON.parse(body));
-        const turn = checking.then(() => takeCheckRun(parsed));
-        checking = turn.catch(() => {});
-        await turn; // a failure tells GitHub it wasn't delivered, and we ask for it again later
+        const run = CheckRunEvent.parse(JSON.parse(body));
+        await inTurn(() => takeCheckRun(run));
       }
       return c.json({ ok: true });
     })
@@ -115,6 +126,28 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
         if (err instanceof GitHubError && [401, 404].includes(err.status)) return c.json(none);
         throw new HttpError(502, "GitHub can't be reached. Try again in a minute.");
       }
+    })
+
+    .post("/land", async (c) => {
+      const { id, landing } = await parseBody(c, LandRequest);
+      const app = getApp(db);
+      if (!app) throw new HttpError(409, "GitHub isn't connected. A person can do that in Kaisha's settings.");
+      return inTurn(async () => {
+        const change = getChange(db, id);
+        if (!change) throw new HttpError(404, "Branch not found");
+        if (change.state === "landed" && landing) return c.json({ change });
+        if (change.state !== "open") throw new HttpError(409, `${change.branch} is ${change.state} already`);
+        const wanted = landing ? (change.landing ?? { by: c.get("user").id, at: Date.now() }) : null;
+        apply({ recorded: [transaction(db, () => saveChange(db, { ...change, landing: wanted }))], told: [] });
+        if (!landing) return c.json({ change: getChange(db, id) });
+        const result = await advance({ db, github, apply }, app, id).catch((err: unknown) => {
+          console.error(err);
+          apply({ recorded: [transaction(db, () => saveChange(db, { ...getChange(db, id)!, landing: null }))], told: [] });
+          throw new HttpError(502, "GitHub didn't do it. Check that Kaisha's app may use this repository, then try again.");
+        });
+        if ("problem" in result) throw new HttpError(409, result.problem);
+        return c.json({ change: result.change });
+      });
     })
 
     .post("/connect", (c) => {

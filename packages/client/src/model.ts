@@ -162,6 +162,7 @@ export type Proposal =
   | { type: "company"; company: Company }
   | { type: "contact"; contact: Contact }
   | { type: "support.message"; message: SupportMessage }
+  | { type: "code"; change: CodeChange }
   | { type: "support"; conversationId: string; messages: readonly SupportMessage[] }
   | { type: "support.opened"; conversationId: string | null }
   | { type: "channel.opened"; channelId: string | null }
@@ -292,6 +293,9 @@ export function present(state: State, p: Proposal): State {
 
     case "support.message":
       return acceptSupport(state, [p.message]);
+
+    case "code":
+      return applyEvent(state, { type: "code.saved", change: p.change });
 
     case "support.opened":
       return p.conversationId === state.openConversationId ? state : { ...state, openConversationId: p.conversationId };

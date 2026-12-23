@@ -13,9 +13,10 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
       return { title: item.cause.title, preview: item.cause.preview, url: supportUrl(item.cause.conversationId) };
     }
     if (item.cause.kind === "checks") {
-      const { branch, repo, issueNumber } = item.cause;
+      const { branch, repo, issueNumber, problem } = item.cause;
       const about = Object.values(s.issues).find((i) => i.number === issueNumber)?.title ?? "";
-      return { title: `Tests failed on ${branch}`, preview: `${ISSUE_PREFIX}-${issueNumber} ${about} · ${repo}`, url: issueUrl(issueNumber) };
+      const title = problem === "tests" ? `Tests failed on ${branch}` : `${branch} conflicts with the main branch`;
+      return { title, preview: `${ISSUE_PREFIX}-${issueNumber} ${about} · ${repo}`, url: issueUrl(issueNumber) };
     }
     const { from, subject, preview, mailThreadId } = item.cause;
     return { title: from, preview: [subject, preview].filter(Boolean).join(" · "), url: mailUrl(mailThreadId) };

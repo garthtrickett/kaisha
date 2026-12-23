@@ -70,6 +70,8 @@ export function afterPush(push: Push, known: readonly CodeChange[], isIssue: (n:
   if (before && before.at > at) return NOTHING; // delivered late
   if (push.deleted) return before?.state === "open" ? { ...NOTHING, changes: [{ ...before, state: "deleted", at }] } : NOTHING;
 
+  if (before?.state === "open" && before.sha === push.after) return NOTHING; // we made this commit, and know about it
+
   const named = unique(issuesIn(branch)).filter(isIssue);
   // Not those that came along from another branch: they're about that one's issues.
   const inCommits = push.commits.filter((c) => c.distinct).flatMap((c) => issuesIn(c.message));
@@ -84,9 +86,10 @@ export function afterPush(push: Push, known: readonly CodeChange[], isIssue: (n:
     url: `${html_url}/compare/${default_branch}...${branch.split("/").map(encodeURIComponent).join("/")}`,
     issues,
     state: "open",
-    checks: before?.sha === push.after ? before.checks : "none",
+    checks: "none",
     by: push.pusher.name,
     at,
+    landing: null, // whoever asked hadn't seen this code
   };
   return { changes: [change], started: named.length ? named : issues, finished: [] };
 }
@@ -105,7 +108,7 @@ function afterLanding(push: Push, branch: string, at: number, known: readonly Co
     const issues = unique(issuesIn(c.message)).filter((n) => isIssue(n) && !covered.has(n));
     if (!issues.length || known.some((k) => k.id === id)) return [];
     const by = c.author.username ?? c.author.name;
-    return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at }];
+    return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at, landing: null }];
   });
   return { changes: [...landed, ...direct], started: [], finished: unique(push.commits.flatMap((c) => issuesFixedIn(c.message))).filter(isIssue) };
 }
@@ -118,4 +121,30 @@ export function resultOf(runs: readonly CheckRun[]): CodeChange["checks"] {
   if (runs.some((r) => r.status !== "completed")) return "running";
   // Those that were canceled, or replaced by a newer run, say nothing.
   return runs.some((r) => r.conclusion === "success") ? "passed" : "none";
+}
+
+// --- Landing ---
+
+export type Readiness = Readonly<{
+  checks: CodeChange["checks"];
+  /** Whether this repository has tests at all. If so, having no results yet means they haven't started. */
+  hasTests: boolean;
+  /** Commits it has that the main branch doesn't, and the other way around. */
+  ahead: number;
+  behind: number;
+}>;
+
+/** Only what was tested together with the latest main branch lands, so the main branch keeps working. */
+export function nextStep({ checks, hasTests, ahead, behind }: Readiness): "nothing-to-land" | "failed" | "update" | "wait" | "merge" {
+  if (ahead === 0) return "nothing-to-land";
+  if (checks === "failed") return "failed";
+  if (behind > 0) return "update";
+  if (checks === "running" || (checks === "none" && hasTests)) return "wait";
+  return "merge";
+}
+
+/** Finishes the issues the branch is named for. Holds nothing that isn't in the repository already, as it may be public. */
+export function landingMessage(change: Pick<CodeChange, "branch" | "title" | "issues">): string {
+  const fixes = unique(issuesIn(change.branch)).filter((n) => change.issues.includes(n));
+  return [`Land ${change.branch}: ${change.title}`, fixes.map((n) => `Fixes ${ISSUE_PREFIX}-${n}`).join("\n")].filter(Boolean).join("\n\n");
 }

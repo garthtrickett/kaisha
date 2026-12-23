@@ -306,6 +306,9 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX code_changes_by_commit ON code_changes (repo, sha);
   `,
+  `
+  ALTER TABLE code_changes ADD COLUMN landing TEXT; -- JSON
+  `,
 ];
 
 export function openDb(path: string): Db {

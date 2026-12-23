@@ -112,6 +112,8 @@ export const CodeChange = z.object({
   /** Who pushed it, as GitHub knows them. */
   by: z.string(),
   at: z.number(),
+  /** Someone asked for it to land. While it's open, it does so once its tests pass. */
+  landing: z.object({ by: z.string(), at: z.number() }).nullable().default(null),
 });
 export type CodeChange = z.infer<typeof CodeChange>;
 
@@ -171,11 +173,12 @@ export const SupportInboxItem = z.object({
 });
 export type SupportInboxItem = z.infer<typeof SupportInboxItem>;
 
-/** Tests failed on code for an issue. Done by itself once they pass. */
+/** Code for an issue is stuck: its tests failed, or it conflicts with the main branch. Done by itself once it isn't. */
 export const CodeInboxItem = z.object({
   ...inboxItem,
   cause: z.object({
     kind: z.literal("checks"),
+    problem: z.enum(["tests", "conflict"]).default("tests"),
     issueNumber: z.number(),
     repo: z.string(),
     branch: z.string(),
@@ -527,6 +530,10 @@ export const GitHubStatus = z.object({
   repos: z.array(z.object({ name: z.string(), private: z.boolean() })),
 });
 export type GitHubStatus = z.infer<typeof GitHubStatus>;
+
+/** Sets whether a branch should land, so repeating it is harmless. */
+export const LandRequest = z.object({ id: z.string(), landing: z.boolean() });
+export const CodeChangeResponse = z.object({ change: CodeChange });
 
 /** What a browser posts to GitHub, as a form, to make the app. */
 export const GitHubSetup = z.object({ action: z.string(), manifest: z.string() });

@@ -127,6 +127,9 @@ they name. We work trunk-based: short branches, landed on `main` within a day.
   all are. What failed to arrive is asked for again at start and every hour.
 - `rules.ts` decides what a push means. A branch named `kai-7` starts KAI-7, and
   `Fixes KAI-7` reaching the main branch finishes it.
+- `land.ts` merges a branch only after its tests passed together with the latest
+  main branch. Everything that changes code runs through `inTurn`, one at a time.
+  Agents may land on every repository; that was decided, so don't add approvals.
 - **This repo is public.** Name branches `kai-7` and nothing more: an issue's
   title can hold a customer's name.
 - Never point tests at the real GitHub: `setup({ github })` takes a fake.
