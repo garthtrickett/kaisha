@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The run number of the build on GitHub, so each one is newer than the last and installs over it.
+def version = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+def keystore = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace = 'work.kaisha.app'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'work.kaisha.app'
+        minSdk = 29 // Android 10
+        targetSdk = 36
+        versionCode = version
+        versionName = "1.0.$version"
+    }
+    lint {
+        textReport = true
+        textOutput = file('stdout')
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    // Android only installs an update that's signed with the same key as what it replaces.
+    signingConfigs {
+        if (keystore) release {
+            storeFile = file(keystore)
+            storeType = 'PKCS12'
+            storePassword = System.getenv('KEYSTORE_PASSWORD')
+            keyAlias = 'kaisha'
+            keyPassword = System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true // leaves out what isn't used of the libraries, most of the size
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (keystore) signingConfig = signingConfigs.release
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

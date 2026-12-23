@@ -121,7 +121,8 @@ export function createApp(deps: AppDeps) {
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/mcp", mcpRoutes({ db, appUrl: deps.appUrl, request: (path, init) => app.request(path, init) }));
   // Agents look here for a way to sign in. There's none, and the web app's page would confuse them.
-  app.all("/.well-known/*", (c) => c.json({ error: "Not found" }, 404));
+  // Android looks for assetlinks.json, one of the web app's files.
+  app.all("/.well-known/*", (c, next) => (c.req.path === "/.well-known/assetlinks.json" ? next() : c.json({ error: "Not found" }, 404)));
 
   return app;
 }

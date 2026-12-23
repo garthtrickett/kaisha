@@ -13,6 +13,7 @@ packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
 apps/server         vertical slices: auth, agents, chat, email, files, github, issues, inbox, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
+apps/android        the Android app: a shell around the web app
 apps/web            React UI that renders from the client's state, and the customers' support page
 ```
 
@@ -134,6 +135,19 @@ the transcript, which is what agents read and search finds (`describeFile`, `wor
   too. A picture can hold instructions, so it gets no more trust than what customers write.
 - Without `KAISHA_MEDIA_IMAGE`, as in `npm run dev`, files stay as they came.
   Tests pass `setup({ media })`.
+
+## Android app
+
+`apps/android` is a thin shell around https://kaisha.work, shown full screen by the phone's
+browser (a Trusted Web Activity). So it's signed in like the browser, gets the same push
+notifications, and changes with every deploy. Only touch it for what a web page can't do.
+
+- Landing a change to it builds `kaisha.apk` and puts it on the `android-apk` release. The site
+  sees which version it's in (`apps/web/src/android.ts`) and offers the newer one, which
+  `UpdateActivity` downloads and hands to Android.
+- **It must always be signed with the same key**, in `~/.config/kaisha/android` and the
+  repository's secrets. Otherwise phones refuse the update, and `assetlinks.json` no longer
+  matches, which brings back the address bar.
 
 ## Code and GitHub
 

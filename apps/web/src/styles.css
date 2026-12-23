@@ -305,6 +305,7 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
   display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 14px;
   background: var(--fg); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0004;
 }
+.notice a { color: inherit; font-weight: 600; }
 
 /* Phones: one screen at a time */
 @media (max-width: 700px) {

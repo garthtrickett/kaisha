@@ -1,6 +1,7 @@
 import type { KaishaClient } from "@kaisha/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Agents } from "./Agents";
+import { APK_URL, installedVersion } from "./android";
 import { GitHubSettings } from "./Code";
 import { pushState, turnOffPush, turnOnPush, type PushState } from "./push";
 import { useSelector } from "./useSelector";
@@ -48,6 +49,7 @@ export function SettingsDialog({ client, onClose }: { client: KaishaClient; onCl
         {error && <p className="error">{error}</p>}
       </form>
       <Notifications client={client} />
+      <AndroidApp />
       <Agents client={client} />
       <GitHubSettings client={client} />
       <div className="row between">
@@ -55,6 +57,22 @@ export function SettingsDialog({ client, onClose }: { client: KaishaClient; onCl
         <button onClick={() => dialog.current?.close()}>Close</button>
       </div>
     </dialog>
+  );
+}
+
+function AndroidApp() {
+  if (!/Android/.test(navigator.userAgent)) return null;
+  const installed = installedVersion();
+  return (
+    <div className="stack">
+      {installed ? (
+        <span className="muted">Android app, version {installed}</span>
+      ) : (
+        <span>
+          Kaisha is also an Android app. <a href={APK_URL}>Download it</a>, then open the file to install it.
+        </span>
+      )}
+    </div>
   );
 }
 
