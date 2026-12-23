@@ -94,11 +94,12 @@ export function afterPush(push: Push, known: readonly CodeChange[], isIssue: (n:
 function afterLanding(push: Push, branch: string, at: number, known: readonly CodeChange[], isIssue: (n: number) => boolean): PushOutcome {
   const { full_name: repo } = push.repository;
   const shas = new Set([push.after, ...push.commits.map((c) => c.id)]);
+  const arrived = known.filter((c) => c.branch !== branch && shas.has(c.sha));
   // From here on, what counts is whether the main branch's tests pass with it.
-  const landed = known
-    .filter((c) => c.state === "open" && shas.has(c.sha))
+  const landed = arrived
+    .filter((c) => c.state !== "landed") // even if we heard first that the branch was deleted
     .map((c): NewChange => ({ ...c, state: "landed", sha: push.after, checks: "none", at }));
-  const covered = new Set(landed.flatMap((c) => c.issues));
+  const covered = new Set(arrived.flatMap((c) => c.issues));
   const direct = push.commits.flatMap((c): NewChange[] => {
     const id = `${repo}@${c.id}`;
     const issues = unique(issuesIn(c.message)).filter((n) => isIssue(n) && !covered.has(n));

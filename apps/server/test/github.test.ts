@@ -126,6 +126,14 @@ describe("pushes", () => {
     expect(await code()).toMatchObject([{ state: "landed" }]);
   });
 
+  it("count as landed even if the branch's deletion is heard of first", async () => {
+    const { push, code } = await world();
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    await push("kai-1", [], { deleted: true });
+    await push("main", [{ id: "a1", message: "Work" }, { id: "m1", message: "Merge kai-1" }]);
+    expect(await code()).toMatchObject([{ branch: "kai-1", state: "landed" }]);
+  });
+
   it("show a commit made straight on main, once", async () => {
     const { push, code, statuses } = await world();
     const commits = [{ id: "c1", message: "KAI-3: part one" }, { id: "c2", message: "Closes: KAI-2" }, { id: "c3", message: "Unrelated" }];
