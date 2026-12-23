@@ -510,10 +510,10 @@ describe("files", () => {
     expect((await sendWith(a, "2")).status).toBe(201);
     expect((await sendWith(a, "3")).status).toBe(400);
     expect((await upload(app, a, "")).status).toBe(400);
-    const megabyte = new Uint8Array(1024 * 1024);
+    const piece = new Uint8Array(8 * 1024 * 1024);
     let sent = 0;
-    const endless = new ReadableStream({ pull: (to) => (sent++ < 300 ? to.enqueue(megabyte) : to.close()) });
+    const endless = new ReadableStream({ pull: (to) => (sent++ < 40 ? to.enqueue(piece) : to.close()) });
     expect((await upload(app, a, endless)).status).toBe(413);
     expect(readdirSync(filesDir)).toEqual([attachment.id]);
-  });
+  }, 30_000); // writes 200 MB
 });

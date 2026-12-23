@@ -1,9 +1,10 @@
 import type { Snapshot, SupportHome, SupportMessage, SupportThread } from "@kaisha/protocol";
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { setup } from "./helpers";
 
-async function world() {
-  const t = setup();
+async function world(opts: Parameters<typeof setup>[0] = {}) {
+  const t = setup(opts);
   const [a, b] = [await t.login("alice"), await t.login("bob")];
   const snapshot = async (who: string): Promise<Snapshot> => (await t.call(who, "/api/snapshot")).json();
   const add = async (company: string, name: string, email: string) =>
@@ -33,6 +34,93 @@ async function world() {
 }
 
 describe("support", () => {
+  const send = (app: ReturnType<typeof setup>["app"], path: string, who: string, name = "screen.png", type = "image/png") =>
+    app.request(`${path}?name=${name}`, { method: "POST", headers: { cookie: who, "content-type": type }, body: "pixels" });
+  const idOf = async (res: Response) => ((await res.json()) as { attachment: { id: string } }).attachment.id;
+
+  it("takes files from a customer, and shows them to the team", async () => {
+    const { app, a, call, cleo, ask, snapshot, notified, filesDir } = await world();
+    const { request: first } = await ask(cleo, "Help");
+    const id = await idOf(await send(app, "/api/support/files", cleo));
+    const res = await call(cleo, "/api/support/requests", { body: "", clientId: "f", attachmentIds: [id] });
+    const { request, messages } = (await res.json()) as SupportThread;
+    expect(request).toMatchObject({ subject: "screen.png", preview: "screen.png" });
+    expect(messages).toMatchObject([{ mine: true, body: "", attachments: [{ id, name: "screen.png" }] }]);
+    expect(notified.at(-1)).toMatchObject({ notification: { body: "screen.png" } });
+    expect((await snapshot(a)).conversations).toHaveLength(2);
+    expect(await (await call(a, `/api/files/${id}`)).text()).toBe("pixels");
+    expect(await (await call(cleo, `/api/support/files/${id}`)).text()).toBe("pixels");
+    // Used up, someone else's, or nothing at all.
+    const again = { body: "", clientId: "g", attachmentIds: [id] };
+    expect((await call(cleo, `/api/support/requests/${first.id}/messages`, again)).status).toBe(400);
+    expect((await call(cleo, `/api/support/requests/${first.id}/messages`, { body: " ", clientId: "h" })).status).toBe(400);
+    const ours = await idOf(await send(app, "/api/files", a));
+    expect((await call(cleo, `/api/support/requests/${first.id}/messages`, { ...again, attachmentIds: [ours] })).status).toBe(400);
+    expect(readdirSync(filesDir)).toHaveLength(2);
+  });
+
+  it("sends files with an answer, but keeps those on notes inside", async () => {
+    const { app, a, call, cleo, add, enter, ask, thread, mail } = await world();
+    await add("Clinic", "Dan", "dan@clinic.test");
+    const dan = await enter("dan@clinic.test");
+    mail.length = 0;
+    const { request } = await ask(cleo, "Help");
+    const ids: Record<string, string> = {};
+    for (const kind of ["reply", "note"]) {
+      ids[kind] = await idOf(await send(app, "/api/files", a, `${kind}.png`));
+      expect((await call(cleo, `/api/support/files/${ids[kind]}`)).status).toBe(404); // not sent yet
+      const body = { kind, body: "", clientId: kind, attachmentIds: [ids[kind]] };
+      expect((await call(a, `/api/customers/conversations/${request.id}/messages`, body)).status).toBe(201);
+    }
+    const seen = await thread(cleo, request.id);
+    expect(seen.messages.map((m) => m.attachments.map((f) => f.name))).toEqual([[], ["reply.png"]]);
+    expect(JSON.stringify(seen)).not.toContain("note.png");
+    expect((await call(cleo, `/api/support/files/${ids.reply}`)).status).toBe(200);
+    expect((await call(cleo, `/api/support/files/${ids.note}`)).status).toBe(404);
+    expect((await call(dan, `/api/support/files/${ids.reply}`)).status).toBe(404);
+    expect((await call("", `/api/support/files/${ids.reply}`)).status).toBe(401);
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.text).toContain("There's a file with this.");
+  });
+
+  it("gives the team a transcript, and the customer only the recording", async () => {
+    const { app, a, call, cleo, thread, frames } = await world({
+      media: {
+        probe: async () => ({ streams: [{ codec_type: "audio", codec_name: "mp3" }], format: {} }),
+        convert: async () => {},
+        transcribe: async () => "It rings twice",
+      },
+    });
+    const id = await idOf(await send(app, "/api/support/files", cleo, "Voice", "audio/mpeg"));
+    const { request } = await (await call(cleo, "/api/support/requests", { body: "", clientId: "f", attachmentIds: [id] })).json();
+    const team = async () => (await (await call(a, `/api/customers/conversations/${request.id}/messages`)).json()).messages[0];
+    await expect.poll(team).toMatchObject({ attachments: [{ state: "ready", transcript: "It rings twice" }] });
+    expect((await thread(cleo, request.id)).messages[0]!.attachments).toMatchObject([{ state: "ready", transcript: null }]);
+
+    // Deleting it leaves no trace, not even in what reconnecting clients are told.
+    expect((await call(a, `/api/customers/files/${id}`, undefined, "DELETE")).status).toBe(200);
+    expect((await team()).attachments).toEqual([]);
+    expect((await team()).version).toBeGreaterThan(1);
+    expect(frames.at(-1)).toMatchObject({ event: { type: "support.message", message: { attachments: [] } } });
+    expect((await call(cleo, `/api/support/files/${id}`)).status).toBe(404);
+    expect(await (await call(a, "/api/events?after=0")).text()).not.toContain("rings twice");
+    expect((await call(a, `/api/customers/files/${id}`, undefined, "DELETE")).status).toBe(404);
+  });
+
+  it("only lets those who may answer delete a customer's file, and others not even see it", async () => {
+    const { app, a, call, cleo } = await world();
+    const id = await idOf(await send(app, "/api/support/files", cleo));
+    await call(cleo, "/api/support/requests", { body: "", clientId: "f", attachmentIds: [id] });
+    const statuses = async (support: string) => {
+      const { key } = await (await call(a, "/api/agents", { name: `bot-${support}`, access: { support, email: false } })).json();
+      const as = (path: string, method: string) => app.request(path, { method, headers: { authorization: `Bearer ${key}` } });
+      return [(await as(`/api/files/${id}`, "GET")).status, (await as(`/api/customers/files/${id}`, "DELETE")).status];
+    };
+    expect(await statuses("none")).toEqual([404, 403]);
+    expect(await statuses("draft")).toEqual([200, 403]);
+    expect(await statuses("answer")).toEqual([200, 200]);
+  });
+
   it("brings a request to everyone on the team, with a notification", async () => {
     const { a, b, cleo, ask, snapshot, notified } = await world();
     const { request, messages } = await ask(cleo, "Calls are dropping\nSince this morning");

@@ -343,6 +343,37 @@ const MIGRATIONS: readonly string[] = [
     DELETE FROM transcript_search WHERE file_id = old.id;
   END;
   `,
+  // Customers upload files too, and they aren't users. SQLite can't drop a reference, so the table is made again.
+  `
+  ALTER TABLE support_messages ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE new_files (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    transcript TEXT,
+    -- A user or a contact.
+    uploader_id TEXT NOT NULL,
+    -- Where it was sent, once it is.
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    support_message_id TEXT REFERENCES support_messages(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    CHECK (message_id IS NULL OR support_message_id IS NULL)
+  );
+  INSERT INTO new_files (id, name, type, size, state, transcript, uploader_id, message_id, created_at)
+    SELECT id, name, type, size, state, transcript, uploader_id, message_id, created_at FROM files;
+  DROP TABLE files;
+  ALTER TABLE new_files RENAME TO files;
+  CREATE INDEX files_message ON files(message_id);
+  CREATE INDEX files_support_message ON files(support_message_id);
+  CREATE TRIGGER transcript_search_update AFTER UPDATE OF transcript ON files WHEN new.transcript IS NOT NULL BEGIN
+    INSERT INTO transcript_search (file_id, transcript) VALUES (new.id, new.transcript);
+  END;
+  CREATE TRIGGER transcript_search_delete AFTER DELETE ON files WHEN old.transcript IS NOT NULL BEGIN
+    DELETE FROM transcript_search WHERE file_id = old.id;
+  END;
+  `,
 ];
 
 export function openDb(path: string): Db {

@@ -9,6 +9,8 @@ import {
   LinkRequest,
   SUPPORT_COOKIE,
   VerifyLinkRequest,
+  type Attachment,
+  type AttachmentResponse,
   type Contact,
   type Conversation,
   type SupportConfig,
@@ -17,10 +19,12 @@ import {
   type SupportThread,
 } from "@kaisha/protocol";
 import { Hono, type Context } from "hono";
+import type { z } from "zod";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { supportTeam } from "../agents";
 import { hashToken, listUsers } from "../auth";
 import { transaction, type Db } from "../db";
+import { getFile, receiveFile, serveFile, toAttachment, unattachable, uploadedSince, type FileDeps } from "../files";
 import { HttpError, parseBody } from "../http";
 import { newId, newToken } from "../id";
 import {
@@ -30,16 +34,20 @@ import {
   getCompany,
   getContact,
   getConversation,
+  getSupportMessage,
   previewOf,
   subjectOf,
   supportMessageByClientId,
   supportMessages,
+  textOf,
 } from "./store";
 import { portalUrl, type SupportDeps } from "./team";
 
 const LINK_TTL_MS = 15 * 60_000;
 const MAX_LINKS_PER_WINDOW = 5;
 const SESSION_TTL_MS = 90 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const MAX_UPLOADED_PER_DAY = 1024 ** 3;
 const COOKIE_PATH = "/api/support";
 
 const toRequest = ({ id, subject, status, preview, at, waiting }: Conversation): SupportRequest => ({
@@ -51,6 +59,9 @@ const toRequest = ({ id, subject, status, preview, at, waiting }: Conversation):
   waiting,
 });
 
+/** Without the transcript: it's for the team, and gets things wrong. */
+const forCustomer = (a: Attachment): Attachment => ({ ...a, transcript: null, state: a.state === "processing" ? "processing" : "ready" });
+
 function threadFor(db: Db, conversation: Conversation, contact: Contact): SupportThread {
   const names = new Map(listUsers(db).map((u) => [u.id, u.name]));
   return {
@@ -60,12 +71,13 @@ function threadFor(db: Db, conversation: Conversation, contact: Contact): Suppor
       .map((m) => {
         const mine = m.kind === "customer";
         const author = mine ? contact.name : (names.get(m.authorId) ?? "Support");
-        return { id: m.id, mine, author, clientId: mine ? m.clientId : "", body: m.body, createdAt: m.createdAt };
+        const attachments = m.attachments.map(forCustomer);
+        return { id: m.id, mine, author, clientId: mine ? m.clientId : "", body: m.body, attachments, createdAt: m.createdAt };
       }),
   };
 }
 
-export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: SupportDeps) {
+export function portalRoutes({ db, live, notify, sendMail, appUrl, support, filesDir, work }: SupportDeps & FileDeps) {
   function signedIn(c: Context): Contact {
     const token = getCookie(c, SUPPORT_COOKIE);
     const session =
@@ -85,14 +97,15 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
     return conversation;
   }
 
-  function post(contact: Contact, conversation: Conversation, req: { clientId: string; body: string }): void {
+  function post(contact: Contact, conversation: Conversation, req: z.infer<typeof CustomerMessageRequest>): void {
+    if (unattachable(db, req.attachmentIds, contact.id).length) throw new HttpError(400, "A file is missing. Try adding it again.");
     const userIds = supportTeam(db);
     const title = `${contact.name}, ${getCompany(db, contact.companyId)!.name}`;
-    const { recorded } = transaction(db, () =>
+    const { message, recorded } = transaction(db, () =>
       addSupportMessage(db, conversation, { ...req, kind: "customer", authorId: contact.id, draftedBy: null }, { userIds, title }),
     );
     recorded.forEach((r) => live.broadcast(r));
-    notify(userIds, { title, body: previewOf(req.body), url: `/#/support/${conversation.id}`, tag: conversation.id });
+    notify(userIds, { title, body: previewOf(textOf(message)), url: `/#/support/${conversation.id}`, tag: conversation.id });
   }
 
   return new Hono()
@@ -176,7 +189,7 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
             id,
             version: 0,
             contactId: contact.id,
-            subject: subjectOf(req.body),
+            subject: subjectOf(req.body), // or its first file's name
             status: "open",
             preview: "",
             at: now,
@@ -188,6 +201,26 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
         );
       }
       return c.json(threadFor(db, getConversation(db, id)!, contact), 201);
+    })
+
+    .post("/files", async (c) => {
+      const contact = signedIn(c);
+      if (uploadedSince(db, contact.id, Date.now() - DAY_MS) > MAX_UPLOADED_PER_DAY) {
+        throw new HttpError(429, "That's a lot of files for one day. Try again tomorrow.");
+      }
+      const file = await receiveFile(c, { db, filesDir, work }, contact.id);
+      return c.json<z.infer<typeof AttachmentResponse>>({ attachment: forCustomer(toAttachment(file)) }, 201);
+    })
+
+    .get("/files/:id", (c) => {
+      const contact = signedIn(c);
+      const file = getFile(db, c.req.param("id"));
+      const message = file?.sentIn?.kind === "support" ? getSupportMessage(db, file.sentIn.messageId) : null;
+      const isTheirs = message
+        ? message.kind !== "note" && getConversation(db, message.conversationId)?.contactId === contact.id
+        : file?.sentIn === null && file.uploaderId === contact.id;
+      if (!file || !isTheirs) throw new HttpError(404, "File not found");
+      return serveFile(c, file, filesDir);
     })
 
     .get("/requests/:id", (c) => {

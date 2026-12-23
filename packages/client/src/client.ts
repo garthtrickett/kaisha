@@ -339,10 +339,10 @@ export class KaishaClient {
   }
 
   /** Answers a customer, who is emailed too, or leaves a note only the team sees. Optimistic, like `sendMessage`. */
-  answer(conversationId: string, kind: "reply" | "note", body: string, fromDraft = false): void {
+  answer(conversationId: string, kind: "reply" | "note", body: string, fromDraft = false, attachments: readonly Attachment[] = []): void {
     const me = this.state.me;
     const text = body.trim();
-    if (!me || !text) return;
+    if (!me || (!text && !attachments.length)) return;
     this.present({
       type: "send.queued",
       pending: {
@@ -350,6 +350,7 @@ export class KaishaClient {
         conversationId,
         kind,
         fromDraft,
+        attachments,
         authorId: me.id,
         body: text,
         createdAt: this.now(),
@@ -470,6 +471,12 @@ export class KaishaClient {
     return (await this.api(path, AttachmentResponse, { method: "POST", file })).attachment;
   }
 
+  /** Deletes a file someone sent with a customer request, for everyone and for good. */
+  async deleteSupportFile(attachment: Attachment): Promise<void> {
+    const { message } = await this.api(`/api/customers/files/${enc(attachment.id)}`, SupportMessageResponse, { method: "DELETE" });
+    this.present({ type: "support.message", message });
+  }
+
   fileUrl(attachment: Attachment): string {
     return `${this.baseUrl}/api/files/${enc(attachment.id)}`;
   }
@@ -548,10 +555,10 @@ export class KaishaClient {
     this.present({ type: "message", message });
   }
 
-  private async sendAnswer({ conversationId, kind, body, clientId, fromDraft }: PendingAnswer): Promise<void> {
+  private async sendAnswer({ conversationId, kind, body, clientId, fromDraft, attachments }: PendingAnswer): Promise<void> {
     const { message } = await this.api(`/api/customers/conversations/${enc(conversationId)}/messages`, SupportMessageResponse, {
       method: "POST",
-      body: { kind, body, clientId, fromDraft },
+      body: { kind, body, clientId, fromDraft, attachmentIds: attachments.map((a) => a.id) },
     });
     this.present({ type: "support.message", message });
   }

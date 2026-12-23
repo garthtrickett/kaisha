@@ -43,7 +43,7 @@ export type PendingMessage = Pending &
   Readonly<{ channelId: string; parentId: string | null; attachments: readonly Attachment[] }>;
 
 /** The same for an answer to a customer, or a note about them. */
-export type PendingAnswer = Pending & Readonly<{ conversationId: string; kind: "reply" | "note"; fromDraft: boolean }>;
+export type PendingAnswer = Pending & Readonly<{ conversationId: string; kind: "reply" | "note"; fromDraft: boolean; attachments: readonly Attachment[] }>;
 
 /** A change to something that already exists, shown before the server confirms it. */
 export type Change =
@@ -452,12 +452,11 @@ const acceptConversation = (state: State, c: Conversation): State => ({
   conversations: { ...state.conversations, [c.id]: newest(state.conversations[c.id], c) },
 });
 
-/** Support messages never change, so whichever copy comes last is fine. */
 function acceptSupport(state: State, incoming: readonly SupportMessage[]): State {
   const arrived = new Set(incoming.map((m) => m.clientId));
   return {
     ...state,
-    supportMessages: { ...state.supportMessages, ...byId(incoming) },
+    supportMessages: { ...state.supportMessages, ...byId(incoming.map((m) => newest(state.supportMessages[m.id], m))) },
     outbox: state.outbox.filter((p) => !("conversationId" in p && arrived.has(p.clientId))),
   };
 }

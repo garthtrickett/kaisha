@@ -10,11 +10,13 @@ import {
   type Contact,
   type Conversation,
   type SupportConfig,
+  type SupportMessage,
 } from "@kaisha/protocol";
 import { Hono, type Context } from "hono";
 import { supportTeam } from "../agents";
 import { activeUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
+import { getFile, removeFromDisk, unattachable } from "../files";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import type { SendMail } from "../mail";
@@ -22,6 +24,7 @@ import type { Notify } from "../push";
 import type { Broadcaster, Recorded } from "../sync";
 import {
   addSupportMessage,
+  changeSupportMessage,
   companyByName,
   contactByEmail,
   endContactAccess,
@@ -29,13 +32,16 @@ import {
   getCompany,
   getContact,
   getConversation,
+  getSupportMessage,
   previewOf,
   saveCompany,
   saveContact,
   saveConversation,
+  scrubFiles,
   supportMessageByClientId,
   supportMessages,
   tellAbout,
+  textOf,
 } from "./store";
 
 export interface SupportDeps {
@@ -45,11 +51,16 @@ export interface SupportDeps {
   sendMail: SendMail;
   appUrl: string;
   support: SupportConfig;
+  filesDir: string;
 }
+
+/** Files aren't emailed: they can be big, and only the page can tell who's looking. */
+const filesNote = ({ attachments }: SupportMessage): string =>
+  attachments.length ? `${attachments.length === 1 ? "There's a file" : `There are ${attachments.length} files`} with this. Open the conversation to see ${attachments.length === 1 ? "it" : "them"}.` : "";
 
 export const portalUrl = (appUrl: string, path = ""): string => `${appUrl}/support/${path}`;
 
-export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: SupportDeps) {
+export function supportRoutes({ db, live, notify, sendMail, appUrl, support, filesDir }: SupportDeps) {
   const announce = (recorded: readonly Recorded[]) => recorded.forEach((r) => live.broadcast(r));
 
   function need<T>(found: T | null, what: string): T {
@@ -145,14 +156,15 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
       const contact = getContact(db, conversation.contactId)!;
       const isNote = req.kind === "note";
       if (!isNote) mustAnswer(c, "PUT your reply to this conversation's /draft and a person will send it.");
+      if (unattachable(db, req.attachmentIds, me.id).length) throw new HttpError(400, "A file is missing. Try adding it again.");
       const { draft } = conversation;
       // Two people pressing Send on the same draft must not answer the customer twice.
       if (req.fromDraft && !draft) throw new HttpError(409, "Someone already sent or discarded this draft");
       const title = `${me.name} left a note on ${contact.name}'s request`;
       const others = isNote ? supportTeam(db).filter((id) => id !== me.id) : [];
       const { message, recorded } = transaction(db, () => {
-        const { kind, clientId, body, fromDraft } = req;
-        const input = { kind, clientId, body, authorId: me.id, draftedBy: fromDraft ? draft!.authorId : null };
+        const { kind, clientId, body, attachmentIds, fromDraft } = req;
+        const input = { kind, clientId, body, attachmentIds, authorId: me.id, draftedBy: fromDraft ? draft!.authorId : null };
         const added = addSupportMessage(db, conversation, input, { userIds: others, title });
         // Whoever answers has dealt with it, and a draft was everyone's to send. The customer writing back brings it up again.
         const finished = isNote ? [] : finishFor(db, draft ? supportTeam(db) : [me.id], conversation.id);
@@ -161,16 +173,30 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
       announce(recorded);
       if (isNote) {
         const tag = conversation.id;
-        notify(others, { title, body: previewOf(req.body), url: `/#/support/${conversation.id}`, tag });
+        notify(others, { title, body: previewOf(textOf(message)), url: `/#/support/${conversation.id}`, tag });
       } else if (contact.canSignIn) {
         sendMail({
           to: contact.email,
           fromName: support.name,
           subject: `Re: ${conversation.subject}`,
-          text: `${me.name} replied:\n\n${req.body}\n\n--\nAnswer or see the whole conversation:\n${portalUrl(appUrl, `#/r/${conversation.id}`)}`,
+          text: `${me.name} replied:\n\n${[req.body, filesNote(message)].filter(Boolean).join("\n\n")}\n\n--\nAnswer or see the whole conversation:\n${portalUrl(appUrl, `#/r/${conversation.id}`)}`,
         }).catch((err: unknown) => console.error("Could not email a support reply:", err));
       }
       return c.json({ message }, 201);
+    })
+
+    /** For what a customer shouldn't have sent, like a patient's details. */
+    .delete("/files/:id", (c) => {
+      mustAnswer(c, "Ask a person to delete the file.");
+      const file = getFile(db, c.req.param("id"));
+      const messageId = file?.sentIn?.kind === "support" ? file.sentIn.messageId : null;
+      if (!file || !messageId) throw new HttpError(404, "File not found");
+      const message = changeSupportMessage(db, live, messageId, () => {
+        db.prepare("DELETE FROM files WHERE id = ?").run(file.id);
+        scrubFiles(db, getSupportMessage(db, messageId)!);
+      });
+      removeFromDisk(filesDir, [file.id]);
+      return c.json({ message });
     })
 
     .put("/conversations/:id/draft", async (c) => {

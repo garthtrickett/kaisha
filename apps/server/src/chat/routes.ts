@@ -166,7 +166,7 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
           `INSERT INTO messages (id, channel_id, author_id, body, parent_id, client_id, mentions, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(id, channel.id, author.id, req.body, parentId, req.clientId, JSON.stringify(mentions), Date.now());
-        attachFiles(db, req.attachmentIds, id);
+        attachFiles(db, req.attachmentIds, { kind: "chat", messageId: id });
         const message = getMessage(db, id)!;
         const targets = notifyTargets({
           message,

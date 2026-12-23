@@ -14,7 +14,7 @@ import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
 import { mcpRoutes } from "./mcp";
 import { pushRoutes } from "./push";
-import { portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
+import { changeSupportMessage, portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
 import { apiReference } from "./reference";
 import { backlog, currentSeq } from "./sync";
 
@@ -29,7 +29,7 @@ export function createApp(deps: AppDeps) {
     db,
     filesDir,
     media,
-    announce: (file, write) => (file.messageId ? changeStoredMessage(db, live, file.messageId, write) : write()),
+    announce: ({ kind, messageId }, write) => (kind === "chat" ? changeStoredMessage : changeSupportMessage)(db, live, messageId, write),
   });
   const app = new Hono<AuthedEnv>();
 
@@ -41,7 +41,7 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(deps));
-  app.route("/api/support", portalRoutes(deps));
+  app.route("/api/support", portalRoutes({ ...deps, work }));
   const github = githubRoutes(deps);
   app.route("/api/github", github.open);
 
@@ -92,7 +92,12 @@ export function createApp(deps: AppDeps) {
       seq: currentSeq(db),
     });
   });
-  app.route("/api/files", fileRoutes({ db, filesDir, work, canSee: (file, userId) => file.messageId !== null && canSeeMessage(db, file.messageId, userId) }));
+  app.route("/api/files", fileRoutes({
+      db,
+      filesDir,
+      work,
+      canSee: ({ kind, messageId }, { user, support }) => (kind === "chat" ? canSeeMessage(db, messageId, user.id) : support !== "none"),
+    }));
   app.route("/api/issues", issueRoutes(deps));
   app.route(
     "/api/inbox",
