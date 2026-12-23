@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.core.content.ContextCompat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -63,9 +64,7 @@ public class UpdateActivity extends Activity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(screen);
 
-        IntentFilter filter = new IntentFilter(RESULT);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(result, filter, RECEIVER_NOT_EXPORTED);
-        else registerReceiver(result, filter);
+        ContextCompat.registerReceiver(this, result, new IntentFilter(RESULT), ContextCompat.RECEIVER_NOT_EXPORTED);
         show(R.string.update_ready, true);
         update();
     }

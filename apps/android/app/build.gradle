@@ -11,10 +11,14 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = 'work.kaisha.app'
-        minSdk = 26
+        minSdk = 29 // Android 10
         targetSdk = 36
         versionCode = version
         versionName = "1.0.$version"
+    }
+    lint {
+        textReport = true
+        textOutput = file('stdout')
     }
     buildFeatures {
         buildConfig = true
