@@ -31,6 +31,7 @@ async function world() {
     const route = `${init.method} ${new URL(url).pathname}`;
     asked.push(route);
     if (init.body) sent.push(JSON.parse(String(init.body)));
+    if (answers[route] instanceof String) return new Response(String(answers[route])); // as is
     if (answers[route] === "conflict") return Response.json({}, { status: 409 });
     return route in answers ? Response.json(answers[route]) : Response.json({}, { status: 404 });
   }) as typeof fetch;
@@ -217,7 +218,7 @@ describe("test results", () => {
 
   it("are asked for again when they didn't arrive", async () => {
     const { db, live, answers, asked, fetchGitHub } = await world();
-    const delivery = (id: number, guid: string, status_code: number, event = "push") => ({ id, guid, event, status_code, delivered_at: "" });
+    const delivery = (id: number, guid: string, status_code: number, event = "push") => ({ id, guid, event, status_code });
     answers["GET /app/hook/deliveries"] = [
       delivery(9, "retried", 200),
       delivery(8, "newer", 502),
@@ -225,10 +226,17 @@ describe("test results", () => {
       delivery(6, "older", 0, "check_run"),
       delivery(5, "ping", 502, "ping"),
       ...[4, 3, 2, 1].map((id) => delivery(id, "hopeless", 500)),
+      delivery(0, "refused", 500),
     ];
     for (const id of [6, 8]) answers[`POST /app/hook/deliveries/${id}/attempts`] = {};
     await catchUp({ db, live, github: createGitHub(fetchGitHub) });
-    expect(asked.filter((a) => a.endsWith("/attempts"))).toEqual(["POST /app/hook/deliveries/6/attempts", "POST /app/hook/deliveries/8/attempts"]);
+    const attempts = () => asked.filter((a) => a.endsWith("/attempts")).map((a) => a.split("/")[4]);
+    expect(attempts()).toEqual(["0", "6", "8"]);
+
+    // Their ids are larger than a number can hold exactly.
+    answers["GET /app/hook/deliveries"] = new String('[{"id":3861194028924108801,"guid":"big","event":"push","status_code":502}]');
+    await catchUp({ db, live, github: createGitHub(fetchGitHub) });
+    expect(attempts().at(-1)).toBe("3861194028924108801");
   });
 });
 
