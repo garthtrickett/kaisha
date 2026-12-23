@@ -1,8 +1,8 @@
 /** Handles one thing that needs the agent: gather what it's about, let the model decide, then do that. */
 import { setTimeout as sleep } from "node:timers/promises";
-import { ISSUE_PREFIX, type InboxItem, type IssuePatch, type Message, type Snapshot, type SupportMessage, type TeamInboxItem } from "@kaisha/protocol";
+import { ISSUE_PREFIX, type Attachment, type InboxItem, type IssuePatch, type Message, type Snapshot, type SupportMessage, type TeamInboxItem } from "@kaisha/protocol";
 import { ApiError, type Api } from "./api";
-import { customerOf, issuesNamed, supportTask, teamTask, type IssueChange, type NewIssue, type Task } from "./prompt";
+import { customerOf, issuesNamed, picturesIn, supportTask, teamTask, type IssueChange, type NewIssue, type Picture, type Task } from "./prompt";
 
 export type Think = <T>(task: Task<T>) => Promise<T>;
 type Deps = Readonly<{ api: Api; think: Think; knowledge: string }>;
@@ -101,6 +101,22 @@ async function writtenOut<T extends Message | SupportMessage>(load: () => Promis
   }
 }
 
+/** Leaves out any that can't be opened: the rest is still worth answering. */
+async function look(api: Api, files: readonly Attachment[]): Promise<readonly Picture[]> {
+  const seen = await Promise.all(
+    files.map(async ({ id }) => {
+      try {
+        return [{ fileId: id, data: await api.picture(id) }];
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        console.error(err.message);
+        return [];
+      }
+    }),
+  );
+  return seen.flat();
+}
+
 async function handleTeam({ api, think, knowledge }: Deps, s: Snapshot, item: TeamInboxItem): Promise<void> {
   if (!isPerson(s, item.actorId)) return;
   const { issue, parentId, name } = placeOf(s, item);
@@ -112,7 +128,8 @@ async function handleTeam({ api, think, knowledge }: Deps, s: Snapshot, item: Te
   const named = await Promise.all(
     issuesNamed(s, messages, issue).map(async (i) => ({ issue: i, comments: await api.recent(i.channelId, RECENT) })),
   );
-  const decision = await think(teamTask(s, knowledge, { place: name, assigned: cause.kind === "assigned", issue, messages, named }));
+  const pictures = await look(api, picturesIn([...named.flatMap((n) => n.comments), ...messages]));
+  const decision = await think(teamTask(s, knowledge, { place: name, assigned: cause.kind === "assigned", issue, messages, named, pictures }));
   const results: string[] = [];
   // Changes first: repeating them after a failure is harmless, while opening an issue again isn't.
   for (const [n, change] of decision.issueChanges.entries()) results.push(await changeIssue(api, s, change, clientIdFor(item, `c${n}`)));
@@ -129,7 +146,8 @@ async function handleSupport({ api, think, knowledge }: Deps, s: Snapshot, item:
   const needsUs = last?.kind === "customer" || (last?.kind === "note" && isPerson(s, last.authorId));
   if (!needsUs) return;
   const customer = customerOf(s, conversation.contactId);
-  const decision = await think(supportTask(s, knowledge, { customer, draft: conversation.draft?.body ?? null, messages }));
+  const pictures = await look(api, picturesIn(messages));
+  const decision = await think(supportTask(s, knowledge, { customer, draft: conversation.draft?.body ?? null, messages, pictures }));
   const opened = decision.issue && (await openIssue(api, s, decision.issue));
   const note = [decision.message, opened].filter(Boolean).join("\n\n");
   if (note) await api.note(id, note, clientIdFor(item, "note"));

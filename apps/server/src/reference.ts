@@ -150,6 +150,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
         about: "Uploads a file of up to 200 MB: the raw bytes as the body, its type as Content-Type, and `?name=`. Pass the `id` it returns in a message's `attachmentIds`, straight away if you like. Video and audio have the state `processing` until they are converted to MP4, which changes their name, type and size. They are then `transcribing` until what is said in them is in `transcript`.",
       },
       { route: "GET /api/files/:id", about: "Downloads an attachment, or the part of it a Range header asks for." },
+      { route: "GET /api/files/:id/picture", about: "A picture as a JPEG of at most 1568 pixels a side, for a model to look at." },
     ],
   },
   {

@@ -44,8 +44,9 @@ export type Attachment = z.infer<typeof Attachment>;
 export const wordsOf = ({ body, attachments }: Pick<Message, "body" | "attachments">): string =>
   body || attachments.map((a) => a.transcript ?? a.name).join(", ");
 
-/** A file, for an agent that only reads text. */
-export function describeFile({ name, type, state, transcript }: Attachment): string {
+/** A file, for an agent. It asks to see a picture by its id. */
+export function describeFile({ id, name, type, state, transcript }: Attachment): string {
+  if (showAs({ type, state }) === "image") return `[picture: ${name}, file ${id}]`;
   if (!/^(audio|video)\//.test(type)) return `[file: ${name}]`;
   if (state !== "ready") return `[recording: ${name}, still being written out: look again in a minute]`;
   return transcript ? `[recording: ${name}, in which is said: "${transcript}"]` : `[recording: ${name}, without a transcript]`;

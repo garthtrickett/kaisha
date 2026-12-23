@@ -1,7 +1,8 @@
 import type { AgentAccess, Snapshot } from "@kaisha/protocol";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { MediaTools } from "../../server/src/files";
-import { setup } from "../../server/test/helpers";
+import { noTools, setup } from "../../server/test/helpers";
 import { createApi } from "../src/api";
 import type { IssueChange, SupportDecision, Task, TeamDecision } from "../src/prompt";
 import { giveUp, handle } from "../src/work";
@@ -65,6 +66,7 @@ describe("the agent on duty", () => {
   it("waits until a voice note is written out", async () => {
     let say = (_words: string): void => {};
     const { app, alice, call, id, mind, tasks, work } = await office(undefined, {
+      ...noTools,
       probe: async () => ({ streams: [{ codec_type: "audio", codec_name: "mp3" }], format: {} }),
       convert: async () => {},
       transcribe: () => new Promise((resolve) => (say = resolve)),
@@ -79,6 +81,28 @@ describe("the agent on duty", () => {
     say("Please close the old issue.");
     await working;
     expect(tasks[0]!.prompt).toContain('in which is said: "Please close the old issue."');
+  });
+
+  it("sees the latest pictures, and carries on without a damaged one", async () => {
+    const shrink = async (path: string) => {
+      const content = readFileSync(path, "utf8");
+      if (content === "p6") throw new Error("Invalid data");
+      return Buffer.from(content);
+    };
+    const { app, alice, call, id, mind, tasks, work } = await office(undefined, { ...noTools, shrink });
+    const { channel } = await (await call(alice, "/api/dms", { userId: id })).json();
+    const ids: string[] = [];
+    for (const content of ["p1", "p2", "p3", "p4", "p5", "p6", "p7"]) {
+      const headers = { cookie: alice, "content-type": "image/png" };
+      const { attachment } = await (await app.request("/api/files?name=a.png", { method: "POST", headers, body: content })).json();
+      ids.push(attachment.id);
+    }
+    await call(alice, `/api/channels/${channel.id}/messages`, { body: "What's wrong here?", clientId: "p", attachmentIds: ids });
+    mind.decision = { ...NOTHING, message: "The button is cut off." };
+    await work();
+    expect(tasks[0]!.pictures.map((p) => Buffer.from(p.data, "base64").toString())).toEqual(["p3", "p4", "p5", "p7"]);
+    expect(tasks[0]!.pictures.at(-1)!.fileId).toBe(ids[6]);
+    expect(tasks[0]!.prompt).toContain(`[picture: a.png, file ${ids[6]}]`);
   });
 
   it("answers in place in direct conversations and on issues", async () => {

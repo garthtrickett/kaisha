@@ -92,12 +92,16 @@ export function createApp(deps: AppDeps) {
       seq: currentSeq(db),
     });
   });
-  app.route("/api/files", fileRoutes({
+  app.route(
+    "/api/files",
+    fileRoutes({
       db,
       filesDir,
       work,
+      media,
       canSee: ({ kind, messageId }, { user, support }) => (kind === "chat" ? canSeeMessage(db, messageId, user.id) : support !== "none"),
-    }));
+    }),
+  );
   app.route("/api/issues", issueRoutes(deps));
   app.route(
     "/api/inbox",
