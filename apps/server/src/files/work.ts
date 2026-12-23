@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Db } from "../db";
 import { cleanTranscript, conversionFor, isWorthTranscribing, renamed } from "./rules";
-import { getFile, pathOf, type StoredFile } from "./store";
+import { getFile, pathOf, type SentIn, type StoredFile } from "./store";
 import type { MediaTools } from "./tools";
 
 export interface MediaDeps {
@@ -11,8 +11,8 @@ export interface MediaDeps {
   filesDir: string;
   /** Without these, files stay as they were uploaded. */
   media: MediaTools | null;
-  /** Runs `write`, and tells whoever can see the file. */
-  announce: (file: StoredFile, write: () => void) => void;
+  /** Runs `write`, which changes a file, and tells whoever can see what it was sent in. */
+  announce: (sentIn: SentIn, write: () => void) => void;
 }
 
 export type MediaWork = Readonly<{ needed: (type: string) => boolean; add: (id: string, type: string) => void }>;
@@ -29,9 +29,10 @@ export function mediaWork({ db, filesDir, media, announce }: MediaDeps): MediaWo
     const file = getFile(db, id);
     if (!file) return null;
     const { name, type, size, state, transcript } = { ...file, ...to };
-    announce(file, () =>
-      db.prepare("UPDATE files SET name = ?, type = ?, size = ?, state = ?, transcript = ? WHERE id = ?").run(name, type, size, state, transcript, id),
-    );
+    const write = () =>
+      void db.prepare("UPDATE files SET name = ?, type = ?, size = ?, state = ?, transcript = ? WHERE id = ?").run(name, type, size, state, transcript, id);
+    if (file.sentIn) announce(file.sentIn, write);
+    else write();
     return getFile(db, id);
   };
 

@@ -128,6 +128,8 @@ the transcript, which is what agents read and search finds (`describeFile`, `wor
   (`tools.ts`, image `deploy/media`). Browsers only open what `showAs` allows.
 - Speech is written out on our own server. Don't send recordings to anyone else.
 - Converting replaces the original, and drops where it was filmed.
+- Customers send files too, and see the ones on our replies. Never a transcript, nor a file on
+  a note. The team can delete one for good, as it may show a patient.
 - Without `KAISHA_MEDIA_IMAGE`, as in `npm run dev`, files stay as they came.
   Tests pass `setup({ media })`.
 

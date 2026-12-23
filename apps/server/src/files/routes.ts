@@ -6,12 +6,12 @@ import type { ReadableStream as NodeWebStream } from "node:stream/web";
 import { MAX_FILE_BYTES, MAX_FILE_LABEL, showAs, type AttachmentResponse } from "@kaisha/protocol";
 import { Hono, type Context } from "hono";
 import type { z } from "zod";
-import type { AuthedEnv } from "../auth";
+import type { AuthedEnv, Viewer } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
 import { newId } from "../id";
 import { rangeOf } from "./rules";
-import { getFile, pathOf, toAttachment, type StoredFile } from "./store";
+import { getFile, pathOf, toAttachment, type SentIn, type StoredFile } from "./store";
 import type { MediaWork } from "./work";
 
 /** Kept free for the database and everything else on this machine. */
@@ -21,27 +21,26 @@ export interface FileDeps {
   db: Db;
   filesDir: string;
   work: MediaWork;
-  /** Whether this user may see a file that was sent. Their own unsent ones they always may. */
-  canSee: (file: StoredFile, userId: string) => boolean;
 }
 
-export function fileRoutes({ db, filesDir, work, canSee }: FileDeps) {
+/** `canSee`: whether they may see something that was sent. Their own unsent files they always may. */
+export function fileRoutes({ canSee, ...deps }: FileDeps & { canSee: (sentIn: SentIn, viewer: Viewer) => boolean }) {
+  const { db, filesDir } = deps;
   mkdirSync(filesDir, { recursive: true });
 
   return new Hono<AuthedEnv>()
     .post("/", async (c) => {
-      const file = await receive(c, { db, filesDir, work }, c.get("user").id);
+      const file = await receiveFile(c, deps, c.get("user").id);
       return c.json<z.infer<typeof AttachmentResponse>>({ attachment: toAttachment(file) }, 201);
     })
     .get("/:id", (c) => {
       const file = getFile(db, c.req.param("id"));
-      const me = c.get("user").id;
-      if (!file || !(file.messageId ? canSee(file, me) : file.uploaderId === me)) throw new HttpError(404, "File not found");
-      return serve(c, file, filesDir);
+      if (!file || !(file.sentIn ? canSee(file.sentIn, c.var) : file.uploaderId === c.var.user.id)) throw new HttpError(404, "File not found");
+      return serveFile(c, file, filesDir);
     });
 }
 
-async function receive(c: Context, { db, filesDir, work }: Pick<FileDeps, "db" | "filesDir" | "work">, uploaderId: string): Promise<StoredFile> {
+export async function receiveFile(c: Context, { db, filesDir, work }: FileDeps, uploaderId: string): Promise<StoredFile> {
   const body = c.req.raw.body;
   if (!body) throw new HttpError(400, "Empty file");
   const { bavail, bsize } = statfsSync(filesDir);
@@ -73,7 +72,7 @@ async function receive(c: Context, { db, filesDir, work }: Pick<FileDeps, "db" |
   return getFile(db, id)!;
 }
 
-function serve(c: Context, file: StoredFile, filesDir: string): Response {
+export function serveFile(c: Context, file: StoredFile, filesDir: string): Response {
   // Only these are shown inside the app; anything else (SVG, HTML) could run scripts, so it downloads.
   const inline = showAs(file) !== "download";
   c.header("content-type", inline ? file.type : "application/octet-stream");

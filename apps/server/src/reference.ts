@@ -92,6 +92,7 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
         body: DraftRequest,
       },
       { route: "DELETE /api/customers/conversations/:id/draft", about: "Discards the draft." },
+      { route: "DELETE /api/customers/files/:id", about: "Deletes a file sent with a request, for everyone and for good. Needs permission to answer customers." },
       { route: "PATCH /api/customers/conversations/:id", about: "Closes or reopens a request.", body: UpdateConversationRequest },
     ],
   },

@@ -1,9 +1,12 @@
 /** The customers' support page: sign in, ask for help, and follow the answers. */
 import { MAX_MESSAGE_LENGTH, type SupportConfig, type SupportHome, type SupportRequest, type SupportThread } from "@kaisha/protocol";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { Attached } from "../Attached";
+import { RecordButton } from "../RecordButton";
+import { AttachButton, UploadList, useUploads } from "../Uploads";
 import { dayAndTime, tokenize, when } from "../format";
 import { useHash } from "../useHash";
-import { RequestError, api } from "./api";
+import { RequestError, api, type Draft } from "./api";
 
 const REFRESH_MS = 5000;
 
@@ -128,7 +131,7 @@ function Home({ config, onSignedOut }: { config: SupportConfig; onSignedOut: () 
 function Thread({ id, config, onSignedOut }: { id: string; config: SupportConfig; onSignedOut: () => void }) {
   const load = useCallback(() => api.thread(id), [id]);
   const { value: thread, error, replace } = useFresh<SupportThread>(load, onSignedOut);
-  const [sending, setSending] = useState<{ clientId: string; body: string } | null>(null);
+  const [sending, setSending] = useState<Draft | null>(null);
   const messages = thread?.messages ?? [];
   const showSending = sending && !messages.some((m) => m.clientId === sending.clientId) ? sending : null;
   const end = useRef<HTMLDivElement>(null);
@@ -153,7 +156,11 @@ function Thread({ id, config, onSignedOut }: { id: string; config: SupportConfig
           <div className="scroll bubbles">
             {messages.map((m) => (
               <div key={m.id} className={`bubble ${m.mine ? "mine" : ""}`}>
-                <Text text={m.body} />
+                {m.body && <Text text={m.body} />}
+                {m.attachments.map((a) => (
+                  <Attached key={a.id} file={a} url={api.fileUrl(a)} />
+                ))}
+                {!m.body && !m.attachments.length && <div className="muted">File deleted</div>}
                 <div className="small muted">
                   {!m.mine && `${m.author}, `}
                   {dayAndTime(m.createdAt)}
@@ -162,7 +169,10 @@ function Thread({ id, config, onSignedOut }: { id: string; config: SupportConfig
             ))}
             {showSending && (
               <div className="bubble mine">
-                <Text text={showSending.body} />
+                {showSending.body && <Text text={showSending.body} />}
+                {showSending.attachments.map((a) => (
+                  <Attached key={a.id} file={a} url={api.fileUrl(a)} />
+                ))}
                 <div className="small muted">Sending…</div>
               </div>
             )}
@@ -204,25 +214,30 @@ function Write({
   button: string;
   rows: number;
   hint: string;
-  send: (draft: { clientId: string; body: string }) => Promise<void>;
+  send: (draft: Draft) => Promise<void>;
 }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The last text that failed to send. Sending it again unchanged can't post it twice. */
-  const failed = useRef<{ clientId: string; body: string } | null>(null);
+  const failed = useRef<Draft | null>(null);
+  const { uploads, add, attachments, isUploading, remove, clear } = useUploads(api.upload, setError);
+  const canSend = !busy && !isUploading && (body.trim() !== "" || attachments.length > 0);
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     const text = body.trim();
-    if (busy || !text) return;
-    const draft = failed.current?.body === text ? failed.current : { clientId: crypto.randomUUID(), body: text };
+    if (!canSend) return;
+    const last = failed.current;
+    const isSame = last?.body === text && last.attachments.map((a) => a.id).join() === attachments.map((a) => a.id).join();
+    const draft: Draft = isSame ? last : { clientId: crypto.randomUUID(), body: text, attachments };
     setBusy(true);
     setError(null);
     setBody("");
     try {
       await send(draft);
       failed.current = null;
+      clear();
     } catch (err) {
       failed.current = draft;
       setBody((typed) => typed || text);
@@ -231,7 +246,15 @@ function Write({
     setBusy(false);
   };
   return (
-    <form className="stack" onSubmit={submit}>
+    <form
+      className="stack"
+      onSubmit={submit}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        add(e.dataTransfer.files);
+      }}
+    >
       <textarea
         aria-label={label}
         placeholder={placeholder}
@@ -239,8 +262,14 @@ function Write({
         maxLength={MAX_MESSAGE_LENGTH}
         value={body}
         onChange={(e) => setBody(e.target.value)}
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length) return;
+          e.preventDefault();
+          add(e.clipboardData.files);
+        }}
         onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void submit()}
       />
+      <UploadList uploads={uploads} onRemove={remove} />
       {error && (
         <p className="error" role="alert">
           {error}
@@ -248,7 +277,9 @@ function Write({
       )}
       <div className="row">
         <span className="muted small grow">{hint}</span>
-        <button className="primary" disabled={busy || !body.trim()}>
+        <AttachButton onFiles={add} />
+        <RecordButton onDone={(note) => add([note])} onProblem={setError} />
+        <button className="primary" disabled={!canSend}>
           {busy ? "Sending…" : button}
         </button>
       </div>

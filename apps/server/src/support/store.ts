@@ -1,13 +1,17 @@
 /** Customers and their support conversations, as stored. */
-import type { Company, Contact, Conversation, Draft, SupportMessage } from "@kaisha/protocol";
-import type { Db } from "../db";
+import type { Attachment, Company, Contact, Conversation, Draft, SupportMessage } from "@kaisha/protocol";
+import { transaction, type Db } from "../db";
+import { ATTACHMENT_JSON, attachFiles, getFile, toAttachment } from "../files";
 import { newId } from "../id";
 import { deliver, itemAbout, setItemState } from "../inbox";
-import { recordEvent, type Recorded } from "../sync";
+import { recordEvent, type Broadcaster, type Recorded } from "../sync";
 
 // --- Pure rules ---
 
 const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** What stands for a message that's only files. Not what's said in them: customers see this too. */
+export const textOf = (m: Pick<SupportMessage, "body" | "attachments">): string => m.body || m.attachments.map((a) => a.name).join(", ");
 
 /** A request is named after how it starts. */
 export const subjectOf = (body: string): string => shorten(body.trim().split("\n")[0]!.trim(), 100);
@@ -15,14 +19,15 @@ export const subjectOf = (body: string): string => shorten(body.trim().split("\n
 export const previewOf = (body: string): string => shorten(body.replace(/\s+/g, " ").trim(), 200);
 
 /** The conversation after a message. Notes leave no trace, since customers see these fields. */
-export function withMessage(c: Conversation, m: Pick<SupportMessage, "kind" | "body" | "createdAt">): Conversation {
+export function withMessage(c: Conversation, m: Pick<SupportMessage, "kind" | "body" | "attachments" | "createdAt">): Conversation {
   if (m.kind === "note") return c;
   // Any answer settles what a draft was for. A customer's message leaves it, for a person to judge.
   const fromCustomer = m.kind === "customer";
   return {
     ...c,
     version: c.version + 1,
-    preview: previewOf(m.body),
+    subject: c.subject || subjectOf(textOf(m)),
+    preview: previewOf(textOf(m)),
     at: m.createdAt,
     waiting: fromCustomer,
     status: fromCustomer ? "open" : c.status,
@@ -70,6 +75,8 @@ type MessageRow = {
   body: string;
   created_at: number;
   drafted_by: string | null;
+  version: number;
+  attachments: string;
 };
 const toMessage = (r: MessageRow): SupportMessage => ({
   id: r.id,
@@ -80,7 +87,14 @@ const toMessage = (r: MessageRow): SupportMessage => ({
   body: r.body,
   createdAt: r.created_at,
   draftedBy: r.drafted_by,
+  version: r.version,
+  attachments: JSON.parse(r.attachments) as Attachment[],
 });
+
+const MESSAGE_SELECT = `
+  SELECT m.*, (SELECT json_group_array(${ATTACHMENT_JSON})
+    FROM (SELECT * FROM files WHERE support_message_id = m.id ORDER BY id)) AS attachments
+  FROM support_messages m`;
 
 export function supportSnapshot(db: Db) {
   return {
@@ -121,13 +135,38 @@ export function conversationsOf(db: Db, contactId: string): Conversation[] {
 }
 
 export function supportMessages(db: Db, conversationId: string): SupportMessage[] {
-  const rows = db.prepare("SELECT * FROM support_messages WHERE conversation_id = ? ORDER BY id").all(conversationId);
+  const rows = db.prepare(`${MESSAGE_SELECT} WHERE m.conversation_id = ? ORDER BY m.id`).all(conversationId);
   return (rows as MessageRow[]).map(toMessage);
 }
 
 export function supportMessageByClientId(db: Db, authorId: string, clientId: string): SupportMessage | null {
-  const row = db.prepare("SELECT * FROM support_messages WHERE author_id = ? AND client_id = ?").get(authorId, clientId);
+  const row = db.prepare(`${MESSAGE_SELECT} WHERE m.author_id = ? AND m.client_id = ?`).get(authorId, clientId);
   return row ? toMessage(row as MessageRow) : null;
+}
+
+export function getSupportMessage(db: Db, id: string): SupportMessage | null {
+  const row = db.prepare(`${MESSAGE_SELECT} WHERE m.id = ?`).get(id);
+  return row ? toMessage(row as MessageRow) : null;
+}
+
+/** Runs `write`, which changes a message's files, and tells the team. The customer's page looks by itself. */
+export function changeSupportMessage(db: Db, live: Broadcaster, id: string, write: () => void): SupportMessage {
+  const { message, recorded } = transaction(db, () => {
+    write();
+    db.prepare("UPDATE support_messages SET version = version + 1 WHERE id = ?").run(id);
+    const message = getSupportMessage(db, id)!;
+    return { message, recorded: recordEvent(db, { type: "support.message", message }) };
+  });
+  live.broadcast(recorded);
+  return message;
+}
+
+/** Past events hold what was said in a file. This leaves only what the message has now. */
+export function scrubFiles(db: Db, message: SupportMessage): void {
+  db.prepare("UPDATE events SET event = json_set(event, '$.message.attachments', json(?)) WHERE json_extract(event, '$.message.id') = ?").run(
+    JSON.stringify(message.attachments),
+    message.id,
+  );
 }
 
 // --- Writes. Call inside a transaction, then broadcast what they return after commit. ---
@@ -171,10 +210,11 @@ type Tell = Readonly<{ userIds: readonly string[]; title: string }>;
 export function addSupportMessage(
   db: Db,
   before: Conversation,
-  input: Pick<SupportMessage, "kind" | "authorId" | "clientId" | "body" | "draftedBy">,
+  { attachmentIds, ...input }: Pick<SupportMessage, "kind" | "authorId" | "clientId" | "body" | "draftedBy"> & { attachmentIds: readonly string[] },
   tell: Tell,
 ) {
-  const message: SupportMessage = { ...input, id: newId(), conversationId: before.id, createdAt: Date.now() };
+  const attachments = attachmentIds.map((id) => toAttachment(getFile(db, id)!));
+  const message: SupportMessage = { ...input, attachments, id: newId(), version: 1, conversationId: before.id, createdAt: Date.now() };
   const conversation = withMessage(before, message);
   const recorded: Recorded[] = conversation === before ? [] : [saveConversation(db, conversation)];
   db.prepare(
@@ -190,8 +230,9 @@ export function addSupportMessage(
     message.createdAt,
     message.draftedBy,
   );
+  attachFiles(db, attachmentIds, { kind: "support", messageId: message.id });
   recorded.push(recordEvent(db, { type: "support.message", message }));
-  return { message, recorded: [...recorded, ...tellAbout(db, before.id, tell, message.body)] };
+  return { message, recorded: [...recorded, ...tellAbout(db, before.id, tell, textOf(message))] };
 }
 
 /** Puts a conversation in people's inboxes. */

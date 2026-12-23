@@ -168,7 +168,7 @@ function requestLine(s: Snapshot, r: Conversation): string {
 
 function supportLine(s: Snapshot, r: Conversation, m: SupportMessage): string {
   const who = m.kind === "customer" ? `CUSTOMER ${customerOf(s, r.contactId)}` : `${m.kind === "note" ? "TEAM NOTE" : "REPLY"} by ${nameOf(s, m.authorId)}`;
-  return `[${time(m.createdAt)}] ${who}: ${m.body}`;
+  return `[${time(m.createdAt)}] ${who}: ${[m.body, ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`;
 }
 
 /** Issues with every word in their title, description or labels. */

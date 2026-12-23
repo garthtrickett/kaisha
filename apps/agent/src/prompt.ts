@@ -140,7 +140,7 @@ export function supportTask(
     system: system(s, knowledge),
     prompt: `${overview(s)}
 <request from="${about.customer}">
-${about.messages.map((m) => `[${time(m.createdAt)}] ${who(m)}: ${m.body}`).join("\n")}
+${about.messages.map((m) => `[${time(m.createdAt)}] ${who(m)}: ${[m.body, ...m.attachments.map(describeFile)].filter(Boolean).join(" ")}`).join("\n")}
 </request>
 ${about.draft === null ? "" : `<current_draft>\n${about.draft}\n</current_draft>\n`}
 Write the reply this customer should get next in "draft". A person reads it first, then sends it as their own, so write as the team ("we") and don't mention that you're an AI or that this is a draft.

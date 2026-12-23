@@ -6,12 +6,15 @@ import {
   type KaishaClient,
   type PendingAnswer,
 } from "@kaisha/client";
-import { MAX_MESSAGE_LENGTH, type Conversation, type NewIssue, type SupportMessage } from "@kaisha/protocol";
+import { MAX_MESSAGE_LENGTH, type Attachment, type Conversation, type NewIssue, type SupportMessage } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AgentTag } from "./AgentTag";
+import { Attached } from "./Attached";
 import { Body } from "./Body";
 import { dayAndTime, when } from "./format";
+import { RecordButton } from "./RecordButton";
 import { CUSTOMERS_URL, SUPPORT_URL, supportUrl } from "./route";
+import { AttachButton, UploadList, useUploads } from "./Uploads";
 import { useSelector } from "./useSelector";
 
 /** Every customer's requests. The whole team sees all of them. */
@@ -139,6 +142,9 @@ function SupportRow({
   const teammate = useSelector(client, (s) => s.users[m.authorId]);
   const drafter = useSelector(client, (s) => ("draftedBy" in m && m.draftedBy ? s.users[m.draftedBy]?.name : undefined));
   const pending = "state" in m ? m : null;
+  const remove = (file: Attachment) =>
+    confirm(`Delete ${file.name} for good? ${m.kind === "note" ? "The team" : `The team and ${customer}`} won't be able to open it any more.`) &&
+    void client.deleteSupportFile(file).catch((err: Error) => client.notify(err.message));
   return (
     <div className={`message support-${m.kind} ${pending ? `pending ${pending.state}` : ""}`}>
       <div className="meta">
@@ -148,7 +154,18 @@ function SupportRow({
         {drafter && <span className="muted small">drafted by {drafter}</span>}
         <time dateTime={new Date(m.createdAt).toISOString()}>{dayAndTime(m.createdAt)}</time>
       </div>
-      <Body client={client} text={m.body} />
+      {m.body && <Body client={client} text={m.body} />}
+      {m.attachments.map((a) => (
+        <div key={a.id} className="support-file">
+          <Attached file={a} url={client.fileUrl(a)} />
+          {!pending && (
+            <button className="link small" aria-label={`Delete ${a.name}`} onClick={() => remove(a)}>
+              Delete file
+            </button>
+          )}
+        </div>
+      ))}
+      {!m.body && !m.attachments.length && <div className="body muted">File deleted</div>}
       {pending?.state === "failed" && (
         <div className="send-error">
           Not sent: {pending.error}{" "}
@@ -189,9 +206,13 @@ function AnswerBox({
     drafts.set(id, value);
     setTextState(value);
   };
+  const problem = (message: string) => client.notify(message);
+  const { uploads, add, attachments, isUploading, remove, clear } = useUploads((file) => client.upload(file), problem);
+  const canSend = !isUploading && (text.trim() !== "" || attachments.length > 0);
   const send = () => {
-    if (!text.trim()) return;
-    client.answer(id, kind, text, kind === "reply" && editing && draft !== null);
+    if (!canSend) return;
+    client.answer(id, kind, text, kind === "reply" && editing && draft !== null, attachments);
+    clear();
     setEditing(false);
     setText("");
     setKind("reply");
@@ -214,6 +235,11 @@ function AnswerBox({
         e.preventDefault();
         send();
       }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        add(e.dataTransfer.files);
+      }}
     >
       {draft && !editing && (
         <div className="draft">
@@ -235,6 +261,7 @@ function AnswerBox({
           </div>
         </div>
       )}
+      <UploadList uploads={uploads} onRemove={remove} />
       <textarea
         ref={input}
         aria-label={kind === "note" ? "Note" : "Reply"}
@@ -243,6 +270,11 @@ function AnswerBox({
         maxLength={MAX_MESSAGE_LENGTH}
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length) return;
+          e.preventDefault();
+          add(e.clipboardData.files);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
@@ -259,9 +291,13 @@ function AnswerBox({
             Note
           </button>
         </div>
-        <button className="primary" title="Send (Ctrl or ⌘ + Enter)" disabled={!text.trim()}>
-          {kind === "note" ? "Add note" : "Send reply"}
-        </button>
+        <div className="row">
+          <AttachButton onFiles={add} />
+          <RecordButton onDone={(note) => add([note])} onProblem={problem} />
+          <button className="primary" title="Send (Ctrl or ⌘ + Enter)" disabled={!canSend}>
+            {kind === "note" ? "Add note" : "Send reply"}
+          </button>
+        </div>
       </div>
     </form>
   );

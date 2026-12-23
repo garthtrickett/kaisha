@@ -137,6 +137,8 @@ time, .edited { color: var(--muted); font-size: 12px; }
 audio.player { width: 340px; }
 .transcript { max-width: 60ch; margin: 2px 0 6px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .transcript summary { cursor: pointer; }
+.support-file { margin: 4px 0; }
+.bubble .player, .bubble audio.player { max-width: 100%; }
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .reactions button { padding: 1px 7px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); font-size: 12px; }
 .reactions button.mine { border-color: var(--accent); }

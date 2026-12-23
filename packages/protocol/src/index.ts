@@ -325,6 +325,8 @@ export type Conversation = z.infer<typeof Conversation>;
 
 export const SupportMessage = z.object({
   id: z.string(),
+  /** Grows with every change: a recording that's ready, a file that's deleted. */
+  version: z.number().default(1),
   conversationId: z.string(),
   /** From the customer, an answer to them, or a note only the team sees. */
   kind: z.enum(["customer", "reply", "note"]),
@@ -335,6 +337,7 @@ export const SupportMessage = z.object({
   createdAt: z.number(),
   /** Who wrote the draft this was sent from. */
   draftedBy: z.string().nullable().default(null),
+  attachments: z.array(Attachment).default([]),
 });
 export type SupportMessage = z.infer<typeof SupportMessage>;
 
@@ -458,14 +461,20 @@ const supportText = {
   clientId: z.string().min(1).max(64),
   body: z.string().trim().min(1, "Write something first").max(MAX_MESSAGE_LENGTH),
 };
+const withFiles = {
+  clientId: supportText.clientId,
+  body: z.string().trim().max(MAX_MESSAGE_LENGTH),
+  attachmentIds: z.array(z.string()).max(10).default([]),
+};
+const saysSomething = (m: { body: string; attachmentIds: readonly string[] }) => m.body !== "" || m.attachmentIds.length > 0;
 /** From a customer: a new request, or more on one they have. */
-export const CustomerMessageRequest = z.object(supportText);
+export const CustomerMessageRequest = z.object(withFiles).refine(saysSomething, "Write something or add a file");
 export const AnswerRequest = z.object({
-  ...supportText,
+  ...withFiles,
   kind: z.enum(["reply", "note"]),
   /** Sends the waiting draft, as it is or changed. Refused if someone already dealt with it. */
   fromDraft: z.boolean().default(false),
-});
+}).refine(saysSomething, "Write something or add a file");
 export const DraftRequest = z.object({ body: supportText.body });
 
 /** A browser's PushSubscription, as JSON. */
@@ -517,7 +526,15 @@ export type SupportHome = z.infer<typeof SupportHome>;
 export const SupportThread = z.object({
   request: SupportRequest,
   messages: z.array(
-    z.object({ id: z.string(), mine: z.boolean(), author: z.string(), clientId: z.string(), body: z.string(), createdAt: z.number() }),
+    z.object({
+      id: z.string(),
+      mine: z.boolean(),
+      author: z.string(),
+      clientId: z.string(),
+      body: z.string(),
+      attachments: z.array(Attachment).default([]),
+      createdAt: z.number(),
+    }),
   ),
 });
 export type SupportThread = z.infer<typeof SupportThread>;

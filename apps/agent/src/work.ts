@@ -1,6 +1,6 @@
 /** Handles one thing that needs the agent: gather what it's about, let the model decide, then do that. */
 import { setTimeout as sleep } from "node:timers/promises";
-import { ISSUE_PREFIX, type InboxItem, type IssuePatch, type Message, type Snapshot, type TeamInboxItem } from "@kaisha/protocol";
+import { ISSUE_PREFIX, type InboxItem, type IssuePatch, type Message, type Snapshot, type SupportMessage, type TeamInboxItem } from "@kaisha/protocol";
 import { ApiError, type Api } from "./api";
 import { customerOf, issuesNamed, supportTask, teamTask, type IssueChange, type NewIssue, type Task } from "./prompt";
 
@@ -92,7 +92,7 @@ function placeOf(s: Snapshot, item: TeamInboxItem) {
 }
 
 /** A voice note arrives before its transcript does. Waits for that, but not forever. */
-async function writtenOut(load: () => Promise<readonly Message[]>): Promise<readonly Message[]> {
+async function writtenOut<T extends Message | SupportMessage>(load: () => Promise<readonly T[]>): Promise<readonly T[]> {
   const until = Date.now() + 5 * 60_000;
   for (;;) {
     const messages = await load();
@@ -124,7 +124,7 @@ async function handleTeam({ api, think, knowledge }: Deps, s: Snapshot, item: Te
 async function handleSupport({ api, think, knowledge }: Deps, s: Snapshot, item: InboxItem, id: string): Promise<void> {
   const conversation = s.conversations.find((c) => c.id === id);
   if (conversation?.status !== "open") return;
-  const messages = await api.support(id);
+  const messages = await writtenOut(() => api.support(id));
   const last = messages[messages.length - 1];
   const needsUs = last?.kind === "customer" || (last?.kind === "note" && isPerson(s, last.authorId));
   if (!needsUs) return;
