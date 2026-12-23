@@ -1,0 +1,6 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": { "namespace": "android_app", "package_name": "work.kaisha.app", "sha256_cert_fingerprints": ["B2:15:FD:C7:C6:41:70:F9:70:34:65:F9:B3:E1:A5:6A:20:7F:55:04:2B:56:84:96:92:88:F4:23:9F:D1:DE:A6"] }
+  }
+]

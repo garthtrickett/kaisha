@@ -12,6 +12,7 @@ import {
 import type { Message, NewIssue, User } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { AgentTag } from "./AgentTag";
+import { UPDATE_URL, useAppUpdate } from "./android";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { CodePage } from "./Code";
 import { issueFromMessage } from "./format";
@@ -135,6 +136,22 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
       {settings && <SettingsDialog client={client} onClose={() => setSettings(false)} />}
       {newMail && <NewMailDialog client={client} onClose={() => setNewMail(false)} />}
       <Notice client={client} />
+      <AppUpdate />
+    </div>
+  );
+}
+
+function AppUpdate() {
+  const outdated = useAppUpdate();
+  const [later, setLater] = useState(false);
+  if (!outdated || later) return null;
+  return (
+    <div className="notice" role="status">
+      There's a new version of the app.
+      <a href={UPDATE_URL}>Update</a>
+      <button className="icon" aria-label="Later" onClick={() => setLater(true)}>
+        ×
+      </button>
     </div>
   );
 }

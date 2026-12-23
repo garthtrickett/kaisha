@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Kaisha</string>
+    <string name="site" translatable="false">https://kaisha.work/</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://kaisha.work\"}}]</string>
+    <string name="update_title">Update Kaisha</string>
+    <string name="update_button">Update</string>
+    <string name="update_ready">There\'s a new version of Kaisha.</string>
+    <string name="update_allow">Allow Kaisha to install apps, then come back and press Update. Android asks this once.</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_confirm">Android asks you to confirm.</string>
+    <string name="update_failed">That didn\'t work. Check your connection and try again. Until then, the version you have keeps working.</string>
+</resources>
