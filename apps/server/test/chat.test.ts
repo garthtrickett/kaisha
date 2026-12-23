@@ -1,9 +1,9 @@
 import type { Message } from "@kaisha/protocol";
-import { readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { changeProblem, clampLimit, ftsQuery, notificationFor, notifyTargets, replyProblem, toPage } from "../src/chat/rules";
 import { mediaWork, type MediaTools } from "../src/files";
-import type { Probe } from "../src/files/rules";
+import { cleanTranscript, conversionFor, isWorthTranscribing, type Probe } from "../src/files/rules";
 import { setup } from "./helpers";
 
 const msg = (over: Partial<Message> = {}): Message => ({
@@ -43,6 +43,30 @@ describe("chat rules", () => {
     expect(clampLimit("0")).toBe(50);
     expect(clampLimit("-5")).toBe(1);
     expect(clampLimit("1000")).toBe(100);
+  });
+});
+
+describe("media rules", () => {
+  const probe = (streams: Probe["streams"], duration = 5): Probe => ({ streams, format: { duration } });
+  const args = (streams: Probe["streams"]) => {
+    const c = conversionFor(probe(streams));
+    return typeof c === "string" ? c : c.args.join(" ");
+  };
+
+  it("only re-encodes what browsers can't play", () => {
+    expect(args([{ codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" }])).toContain("-c:v copy");
+    expect(args([{ codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p10le" }])).toContain("-c:v libx264");
+    expect(args([{ codec_type: "audio", codec_name: "mp3" }])).toBe("plays as is");
+    expect(args([{ codec_type: "video", codec_name: "mjpeg", disposition: { attached_pic: 1 } }, { codec_type: "audio", codec_name: "mp3" }])).toBe("plays as is");
+    expect(args([])).toBe("unplayable");
+  });
+
+  it("writes out what's said, unless that takes hours", () => {
+    expect(isWorthTranscribing(probe([{ codec_type: "audio" }]))).toBe(true);
+    expect(isWorthTranscribing(probe([{ codec_type: "audio" }], 3600))).toBe(false);
+    expect(isWorthTranscribing(probe([{ codec_type: "video" }]))).toBe(false);
+    expect(cleanTranscript(" Hello\n there. (music)\n")).toBe("Hello there.");
+    expect(cleanTranscript(" [BLANK_AUDIO]\n")).toBeNull();
   });
 });
 
@@ -319,20 +343,21 @@ describe("files", () => {
       duplex: "half",
     } as RequestInit);
 
-  /** Tools that find `streams` in a file, and convert it by writing "converted". Each waits for `go`. */
-  function tools(streams: Probe["streams"] | "broken") {
+  /** Tools that find `streams` in a file, convert it by writing "converted", and hear `heard`. Looking at each file waits for `go`. */
+  function tools(streams: Probe["streams"] | "broken", heard: () => string | Promise<string> = () => " [BLANK_AUDIO]\n Said.\n") {
     const waiting: (() => void)[] = [];
     const asked: string[] = [];
     const media: MediaTools = {
       probe: async () => {
         await new Promise<void>((resolve) => waiting.push(resolve));
         if (streams === "broken") throw new Error("Invalid data");
-        return { streams };
+        return { streams, format: { duration: 5 } };
       },
       convert: async (_path, to, args) => {
         asked.push(args.join(" "));
         writeFileSync(to, "converted");
       },
+      transcribe: async () => heard(),
     };
     return { media, asked, go: () => vi.waitFor(() => (expect(waiting).not.toEqual([]), waiting.shift()!())) };
   }
@@ -347,10 +372,10 @@ describe("files", () => {
 
     await go();
     const now = async () => (await (await call(b, `/api/messages/${message.id}`)).json()).message;
-    await expect.poll(async () => (await now()).attachments).toEqual([{ id: attachment.id, name: "IMG_1.mp4", type: "video/mp4", size: 9, state: "ready" }]);
+    await expect.poll(async () => (await now()).attachments).toEqual([{ id: attachment.id, name: "IMG_1.mp4", type: "video/mp4", size: 9, state: "ready", transcript: "Said." }]);
     expect(asked[0]).toContain("-c:v libx264");
     expect(asked[0]).toContain("-c:a copy");
-    expect((await now()).version).toBe(message.version + 1);
+    expect((await now()).version).toBe(message.version + 2); // playable, then with its transcript
     expect(frames.at(-1)).toMatchObject({ event: { type: "message.updated", message: { id: message.id } } });
     const got = await call(b, `/api/files/${attachment.id}`);
     expect(got.headers.get("content-type")).toBe("video/mp4");
@@ -393,6 +418,46 @@ describe("files", () => {
     await go();
   });
 
+  it("plays a voice note before it's written out, and finds it by what was said", async () => {
+    let say = (_words: string): void => {};
+    const { media, go } = tools([{ codec_type: "audio", codec_name: "opus" }], () => new Promise((resolve) => (say = resolve)));
+    const { app, call, a, b, eve, dm } = await trio({ media });
+    const { attachment } = await (await upload(app, a, "x", "audio/webm", "Voice note")).json();
+    const { message } = await (await call(a, `/api/channels/${dm}/messages`, { body: "", clientId: "v1", attachmentIds: [attachment.id] })).json();
+    const file = async () => (await (await call(b, `/api/messages/${message.id}`)).json()).message.attachments[0];
+    await go();
+    await expect.poll(file).toMatchObject({ type: "audio/mp4", state: "transcribing", transcript: null });
+    say(" The clinic on Smith Street\n needs new opening hours.\n");
+    await expect.poll(file).toMatchObject({ state: "ready", transcript: "The clinic on Smith Street needs new opening hours." });
+
+    const find = async (who: string, q: string) => (await (await call(who, `/api/search?q=${q}`)).json()).messages.map((m: Message) => m.id);
+    expect(await find(b, "clinic+opening")).toEqual([message.id]);
+    expect(await find(eve, "clinic")).toEqual([]);
+    await call(a, `/api/messages/${message.id}`, undefined, "DELETE");
+    expect(await find(b, "clinic")).toEqual([]);
+  });
+
+  it("keeps a recording playable when it can't be written out", async () => {
+    const { media, go } = tools([{ codec_type: "audio", codec_name: "opus" }], () => Promise.reject(new Error("out of memory")));
+    const { app, a, db } = await trio({ media });
+    const { attachment } = await (await upload(app, a, "x", "audio/webm", "Voice note")).json();
+    await go();
+    await expect.poll(() => db.prepare("SELECT type, state, transcript FROM files WHERE id = ?").get(attachment.id)).toEqual({ type: "audio/mp4", state: "ready", transcript: null });
+  });
+
+  it("doesn't hold up a voice note behind a video", async () => {
+    const { media } = tools([]);
+    const busy: MediaTools = {
+      ...media,
+      probe: async (path) => (readFileSync(path, "utf8") === "video" ? new Promise<Probe>(() => {}) : { streams: [{ codec_type: "audio", codec_name: "opus" }], format: {} }),
+    };
+    const { app, a, db } = await trio({ media: busy });
+    await upload(app, a, "video", "video/mp4", "long.mp4");
+    await upload(app, a, "note", "audio/webm", "Voice note");
+    const names = () => (db.prepare("SELECT name FROM files WHERE state = 'ready'").all() as { name: string }[]).map((f) => f.name);
+    await expect.poll(names).toEqual(["Voice note.m4a"]);
+  });
+
   it("hands over the part a player asks for", async () => {
     const { app, call, a } = await trio();
     const { attachment } = await (await upload(app, a, "0123456789", "video/mp4", "a.mp4")).json();
@@ -416,7 +481,7 @@ describe("files", () => {
 
     const body = { body: "", clientId: "f1", attachmentIds: [attachment.id] };
     const { message } = await (await call(a, `/api/channels/${dm}/messages`, body)).json();
-    expect(message.attachments).toEqual([{ id: attachment.id, name: "a.png", type: "image/png", size: 6, state: "ready" }]);
+    expect(message.attachments).toEqual([{ id: attachment.id, name: "a.png", type: "image/png", size: 6, state: "ready", transcript: null }]);
     const got = await call(b, `/api/files/${attachment.id}`);
     expect(await got.text()).toBe("pixels");
     expect((await call(eve, `/api/files/${attachment.id}`)).status).toBe(404);

@@ -69,7 +69,7 @@ async function receive(c: Context, { db, filesDir, work }: Pick<FileDeps, "db" |
   db.prepare("INSERT INTO files (id, name, type, size, state, uploader_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     ...[id, name, type, size, state, uploaderId, Date.now()],
   );
-  if (state === "processing") work.add(id);
+  if (state === "processing") work.add(id, type);
   return getFile(db, id)!;
 }
 
@@ -80,7 +80,7 @@ function serve(c: Context, file: StoredFile, filesDir: string): Response {
   c.header("content-disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
   c.header("x-content-type-options", "nosniff");
   c.header("content-security-policy", "default-src 'none'; sandbox");
-  c.header("cache-control", file.state === "ready" ? "private, max-age=31536000, immutable" : "private, no-store");
+  c.header("cache-control", file.state !== "processing" ? "private, max-age=31536000, immutable" : "private, no-store");
   c.header("accept-ranges", "bytes");
 
   const range = rangeOf(c.req.header("range"), file.size);

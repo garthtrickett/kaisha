@@ -8,16 +8,16 @@ export type StoredFile = Attachment & Readonly<{ uploaderId: string; messageId: 
 type Row = Attachment & { uploader_id: string; message_id: string | null };
 
 /** SQL: a file as the JSON of an `Attachment`. */
-export const ATTACHMENT_JSON = "json_object('id', id, 'name', name, 'type', type, 'size', size, 'state', state)";
+export const ATTACHMENT_JSON = "json_object('id', id, 'name', name, 'type', type, 'size', size, 'state', state, 'transcript', transcript)";
 
 export function getFile(db: Db, id: string): StoredFile | null {
   const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id) as Row | undefined;
   if (!row) return null;
-  const { name, type, size, state } = row;
-  return { id, name, type, size, state, uploaderId: row.uploader_id, messageId: row.message_id };
+  const { name, type, size, state, transcript } = row;
+  return { id, name, type, size, state, transcript, uploaderId: row.uploader_id, messageId: row.message_id };
 }
 
-export const toAttachment = ({ id, name, type, size, state }: StoredFile): Attachment => ({ id, name, type, size, state });
+export const toAttachment = ({ id, name, type, size, state, transcript }: StoredFile): Attachment => ({ id, name, type, size, state, transcript });
 
 export const pathOf = (dir: string, id: string): string => join(dir, id);
 

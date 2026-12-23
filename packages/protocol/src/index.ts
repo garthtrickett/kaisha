@@ -33,10 +33,23 @@ export const Attachment = z.object({
   name: z.string(),
   type: z.string(),
   size: z.number(),
-  /** Video and audio take a moment before they can be played. */
-  state: z.enum(["processing", "ready"]).default("ready"),
+  /** Video and audio take a moment before they can be played, and then another before their transcript is there. */
+  state: z.enum(["processing", "transcribing", "ready"]).default("ready"),
+  /** What's said in it, as well as a computer can tell. Null if that isn't known, or nothing is said. */
+  transcript: z.string().nullable().default(null),
 });
 export type Attachment = z.infer<typeof Attachment>;
+
+/** A message in a few words where there's no room for it: what it says, aloud if it's a voice note. */
+export const wordsOf = ({ body, attachments }: Pick<Message, "body" | "attachments">): string =>
+  body || attachments.map((a) => a.transcript ?? a.name).join(", ");
+
+/** A file, for an agent that only reads text. */
+export function describeFile({ name, type, state, transcript }: Attachment): string {
+  if (!/^(audio|video)\//.test(type)) return `[file: ${name}]`;
+  if (state !== "ready") return `[recording: ${name}, still being written out: look again in a minute]`;
+  return transcript ? `[recording: ${name}, in which is said: "${transcript}"]` : `[recording: ${name}, without a transcript]`;
+}
 
 /** What the app does with a file. The server only lets a browser open what isn't a download. */
 export function showAs({ type, state }: Pick<Attachment, "type" | "state">): "image" | "video" | "audio" | "download" {

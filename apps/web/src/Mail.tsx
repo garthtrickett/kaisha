@@ -165,7 +165,7 @@ function Message({ client, message: m, startOpen }: { client: KaishaClient; mess
             <div className="row">
               {m.attachments.map((a, i) => (
                 // Only pictures: Gmail hands over a whole file at a time, which players can't work with.
-                <Attached key={i} file={{ ...a, type: /^image\//.test(a.type) ? a.type : "", state: "ready" }} url={client.mailAttachmentUrl(m, i)} />
+                <Attached key={i} file={{ ...a, type: /^image\//.test(a.type) ? a.type : "", state: "ready", transcript: null }} url={client.mailAttachmentUrl(m, i)} />
               ))}
             </div>
           )}

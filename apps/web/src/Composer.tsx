@@ -1,14 +1,12 @@
 import { selectTeam, type KaishaClient } from "@kaisha/client";
-import { MAX_FILE_BYTES, MAX_FILE_LABEL, type Attachment } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { completeMention, matchUsers, mentionBeingTyped } from "./format";
+import { RecordButton } from "./RecordButton";
+import { AttachButton, UploadList, useUploads } from "./Uploads";
 import { useSelector } from "./useSelector";
-
-type Upload = { key: number; name: string; state: "uploading" | "failed" } | { key: number; name: string; state: "done"; attachment: Attachment };
 
 /** Unsent text per conversation, so switching channels doesn't lose it. */
 const drafts = new Map<string, string>();
-let nextKey = 0;
 
 export function Composer({
   client,
@@ -24,19 +22,17 @@ export function Composer({
   const draftKey = parentId ?? channelId;
   const [text, setTextState] = useState(() => drafts.get(draftKey) ?? "");
   const [cursor, setCursor] = useState(0);
-  const [uploads, setUploads] = useState<readonly Upload[]>([]);
   const [picked, setPicked] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const team = useSelector(client, selectTeam);
   const input = useRef<HTMLTextAreaElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
   const cursorAfterRender = useRef<number | null>(null);
 
   const typed = dismissed ? null : mentionBeingTyped(text, cursor);
   const matches = typed === null ? [] : matchUsers(team, typed);
-  const uploading = uploads.some((u) => u.state === "uploading");
-  const attachments = uploads.flatMap((u) => (u.state === "done" ? [u.attachment] : []));
-  const canSend = !uploading && (text.trim() !== "" || attachments.length > 0);
+  const problem = (message: string) => client.notify(message);
+  const { uploads, add: addFiles, attachments, isUploading, remove, clear } = useUploads((file) => client.upload(file), problem);
+  const canSend = !isUploading && (text.trim() !== "" || attachments.length > 0);
 
   const setText = (value: string) => {
     drafts.set(draftKey, value);
@@ -58,7 +54,7 @@ export function Composer({
     if (!canSend) return;
     client.sendMessage(channelId, text, parentId, attachments);
     setText("");
-    setUploads([]);
+    clear();
   };
 
   const pick = (name: string) => {
@@ -68,22 +64,6 @@ export function Composer({
     setCursor(done.cursor);
     setPicked(0);
     input.current?.focus();
-  };
-
-  const addFiles = (files: Iterable<File>) => {
-    for (const file of files) {
-      if (file.size > MAX_FILE_BYTES) {
-        client.notify(`${file.name} is too big. Files can be up to ${MAX_FILE_LABEL}.`);
-        continue;
-      }
-      const key = nextKey++;
-      const settle = (to: Upload) => setUploads((all) => all.map((u) => (u.key === key ? to : u)));
-      setUploads((all) => [...all, { key, name: file.name, state: "uploading" }]);
-      client.upload(file).then(
-        (attachment) => settle({ key, name: file.name, state: "done", attachment }),
-        () => settle({ key, name: file.name, state: "failed" }),
-      );
-    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -136,38 +116,9 @@ export function Composer({
         </ul>
       )}
       <div className="composer-box">
-        {uploads.length > 0 && (
-          <div className="uploads">
-            {uploads.map((u) => (
-              <span key={u.key} className={`chip ${u.state}`}>
-                {u.name}
-                {u.state === "uploading" && " …"}
-                {u.state === "failed" && " failed"}
-                <button
-                  className="icon"
-                  aria-label={`Remove ${u.name}`}
-                  onClick={() => setUploads(uploads.filter((x) => x.key !== u.key))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
+        <UploadList uploads={uploads} onRemove={remove} />
         <div className="composer-row">
-          <button className="icon" aria-label="Attach files" title="Attach files" onClick={() => picker.current?.click()}>
-            +
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              addFiles(e.target.files ?? []);
-              e.target.value = "";
-            }}
-          />
+          <AttachButton onFiles={addFiles} />
           <textarea
             ref={input}
             autoFocus={matchMedia("(hover: hover)").matches}
@@ -189,6 +140,7 @@ export function Composer({
               addFiles(e.clipboardData.files);
             }}
           />
+          <RecordButton onDone={(note) => addFiles([note])} onProblem={problem} />
           <button className="icon send" aria-label="Send" title="Send" disabled={!canSend} onClick={send}>
             ↑
           </button>

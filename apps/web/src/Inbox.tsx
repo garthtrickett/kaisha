@@ -1,5 +1,5 @@
 import { channelTitle, selectInbox, type KaishaClient, type State } from "@kaisha/client";
-import { ISSUE_PREFIX, type InboxItem } from "@kaisha/protocol";
+import { ISSUE_PREFIX, wordsOf, type InboxItem } from "@kaisha/protocol";
 import { useState } from "react";
 import { when } from "./format";
 import { useShortcut } from "./Issues";
@@ -38,7 +38,7 @@ function describe(s: State, item: InboxItem): { title: string; preview: string; 
   const message = s.messages[cause.messageId];
   const preview = message?.deletedAt
     ? "Message deleted"
-    : message?.body || (message?.attachments.map((a) => a.name).join(", ") ?? "");
+    : message ? wordsOf(message) : "";
   if (cause.reason === "dm") return { title: who, preview, url };
   const place = issue
     ? `${ISSUE_PREFIX}-${issue.number} ${issue.title}`

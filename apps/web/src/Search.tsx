@@ -1,5 +1,5 @@
 import { channelTitle, contactTitle, selectChannels, selectConversations, selectIssues, selectTeam, type KaishaClient } from "@kaisha/client";
-import { ISSUE_PREFIX, type Message, type SearchResponse } from "@kaisha/protocol";
+import { ISSUE_PREFIX, wordsOf, type Message, type SearchResponse } from "@kaisha/protocol";
 import { useEffect, useRef, useState } from "react";
 import { CUSTOMERS_URL, channelUrl, issueUrl, mailUrl, supportUrl } from "./route";
 import { useSelector } from "./useSelector";
@@ -83,7 +83,7 @@ export function SearchDialog({ client, onClose }: { client: KaishaClient; onClos
     })),
     ...found.messages.map((m) => {
       const { where, url } = placeOf(m);
-      return { key: m.id, label: m.body, detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
+      return { key: m.id, label: wordsOf(m), detail: `${users[m.authorId]?.name ?? "Unknown"}, ${where}`, go: goto(url) };
     }),
     ...found.mail.map((t) => ({ key: `mail:${t.id}`, label: t.subject || t.preview, detail: `${t.from}, email`, go: goto(mailUrl(t.id)) })),
   ];
