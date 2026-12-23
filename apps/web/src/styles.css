@@ -266,6 +266,10 @@ dialog .mail-form { border: 0; padding: 0; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .fields input { flex: 1; min-width: 180px; }
 .code-changes { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.small .error { font-size: inherit; }
+.code-page { padding: 14px 16px; }
+.code-page section + section { margin-top: 24px; }
+.code-page h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .code-changes .row { flex-wrap: wrap; margin-top: 4px; }
 .code-changes button { flex: none; }
 

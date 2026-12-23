@@ -321,6 +321,10 @@ const MIGRATIONS: readonly string[] = [
     checks TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE code_changes ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+  UPDATE code_changes SET since = at;
+  `,
 ];
 
 export function openDb(path: string): Db {

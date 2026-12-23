@@ -629,6 +629,16 @@ export const selectCode = (s: State, number: number): readonly CodeChange[] =>
     .filter((c) => c.issues.includes(number))
     .sort((a, b) => b.at - a.at);
 
+export const selectRepos = (s: State): readonly CodeRepo[] => Object.values(s.repos).sort((a, b) => a.name.localeCompare(b.name));
+
+/** A repository's open branches, the oldest first: those need landing most. */
+export const selectOpenBranches = (s: State, repo: string): readonly CodeChange[] =>
+  Object.values(s.code)
+    .filter((c) => c.repo === repo && c.state === "open")
+    .sort((a, b) => a.since - b.since);
+
+export const selectIsMainBroken = (s: State): boolean => Object.values(s.repos).some((r) => r.checks === "failed");
+
 /** Everything not done yet, latest activity first. */
 export const selectInbox = (s: State): readonly InboxItem[] =>
   Object.values(s.inbox)

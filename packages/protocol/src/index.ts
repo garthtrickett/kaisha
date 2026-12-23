@@ -93,7 +93,7 @@ export const Issue = z.object({
 });
 export type Issue = z.infer<typeof Issue>;
 
-/** Code for one or more issues: a branch, or a commit made straight on the main branch. */
+/** A branch, or a commit for an issue made straight on the main branch. */
 export const CodeChange = z.object({
   id: z.string(),
   version: z.number(),
@@ -105,13 +105,15 @@ export const CodeChange = z.object({
   /** The latest commit's first line. */
   title: z.string(),
   url: z.string(),
-  /** Numbers of the issues it's for. */
+  /** Numbers of the issues it's for, if any. */
   issues: z.array(z.number()),
   state: z.enum(["open", "landed", "deleted"]),
   checks: z.enum(["none", "running", "passed", "failed"]),
   /** Who pushed it, as GitHub knows them. */
   by: z.string(),
   at: z.number(),
+  /** When it was first pushed. */
+  since: z.number().default(0),
   /** Someone asked for it to land. While it's open, it does so once its tests pass. */
   landing: z.object({ by: z.string(), at: z.number() }).nullable().default(null),
 });
@@ -194,7 +196,8 @@ export const CodeInboxItem = z.object({
   cause: z.object({
     kind: z.literal("checks"),
     problem: z.enum(["tests", "conflict"]).default("tests"),
-    issueNumber: z.number(),
+    /** Null for a branch that's about no issue. */
+    issueNumber: z.number().nullable(),
     repo: z.string(),
     branch: z.string(),
     /** Where to see what failed. */

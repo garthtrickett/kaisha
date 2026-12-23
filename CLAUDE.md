@@ -127,6 +127,9 @@ they name. We work trunk-based: short branches, landed on `main` within a day.
   all are. What failed to arrive is asked for again at start and every hour.
 - `rules.ts` decides what a push means. A branch named `kai-7` starts KAI-7, and
   `Fixes KAI-7` reaching the main branch finishes it.
+- **Private repositories stay out of sight.** The app may be installed on more than
+  the team works in. One counts, and its branches show, only once a branch or
+  commit there has named an issue.
 - `land.ts` merges a branch only after its tests passed together with the latest
   main branch. Everything that changes code runs through `inTurn`, one at a time.
   Agents may land on every repository; that was decided, so don't add approvals.

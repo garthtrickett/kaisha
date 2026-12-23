@@ -1,11 +1,50 @@
-import { selectCode, type KaishaClient } from "@kaisha/client";
-import type { CodeChange, GitHubStatus } from "@kaisha/protocol";
-import { useEffect, useState } from "react";
+import { selectCode, selectOpenBranches, selectRepos, type KaishaClient } from "@kaisha/client";
+import { ISSUE_PREFIX, type CodeChange, type CodeRepo, type GitHubStatus } from "@kaisha/protocol";
+import { Children, useEffect, useState, type ReactNode } from "react";
 import { when } from "./format";
+import { issueUrl } from "./route";
 import { useSelector } from "./useSelector";
 
 const STATE: Record<CodeChange["state"], string> = { open: "In progress", landed: "Landed", deleted: "Deleted" };
 const CHECKS: Record<CodeChange["checks"], string | null> = { none: null, running: "Tests running", passed: "Tests passed", failed: "Tests failed" };
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Branches should land within a day. The longer they're open, the harder it gets. */
+function overdue(change: CodeChange): string | null {
+  const days = Math.floor((Date.now() - change.since) / DAY_MS);
+  return change.state === "open" && days > 0 ? `Open ${days} ${days === 1 ? "day" : "days"}` : null;
+}
+
+function Checks({ checks }: { checks: CodeChange["checks"] }) {
+  return CHECKS[checks] && <span className={checks === "failed" ? "error" : undefined}>{CHECKS[checks]}</span>;
+}
+
+function Dotted({ children }: { children: ReactNode[] }) {
+  return Children.toArray(children).flatMap((c, n) => (n ? [" · ", c] : [c]));
+}
+
+function ChangeRow({ client, change, children }: { client: KaishaClient; change: CodeChange; children?: ReactNode }) {
+  const late = overdue(change);
+  return (
+    <li>
+      <a href={change.url} target="_blank" rel="noreferrer">
+        {change.branch}
+      </a>{" "}
+      {change.title} {children}
+      <div className="muted small">
+        <Dotted>
+          {STATE[change.state]}
+          {late && <span className="error">{late}</span>}
+          {CHECKS[change.checks] && <Checks checks={change.checks} />}
+          {change.by}
+          {when(change.at)}
+        </Dotted>
+      </div>
+      {change.state === "open" && <Land client={client} change={change} />}
+    </li>
+  );
+}
 
 /** Branches and commits for an issue. */
 export function IssueCode({ client, number }: { client: KaishaClient; number: number }) {
@@ -14,25 +53,67 @@ export function IssueCode({ client, number }: { client: KaishaClient; number: nu
   return (
     <ul className="code-changes" aria-label="Code">
       {code.map((c) => (
-        <li key={c.id}>
-          <a href={c.url} target="_blank" rel="noreferrer">
-            {c.branch}
-          </a>{" "}
-          {c.title}
-          <div className="muted small">
-            {STATE[c.state]}
-            {CHECKS[c.checks] && (
-              <>
-                {" · "}
-                <span className={c.checks === "failed" ? "error" : undefined}>{CHECKS[c.checks]}</span>
-              </>
-            )}
-            {` · ${c.repo} · ${c.by} · ${when(c.at)}`}
-          </div>
-          {c.state === "open" && <Land client={client} change={c} />}
-        </li>
+        <ChangeRow key={c.id} client={client} change={c}>
+          <span className="muted">in {c.repo}</span>
+        </ChangeRow>
       ))}
     </ul>
+  );
+}
+
+/** Everything being worked on, by repository. */
+export function CodePage({ client }: { client: KaishaClient }) {
+  const repos = useSelector(client, selectRepos);
+  return (
+    <main className="pane">
+      <header className="pane-header">
+        <a className="back" href="#" aria-label="Back">
+          ‹
+        </a>
+        Code
+      </header>
+      <div className="scroll code-page">
+        {repos.map((r) => (
+          <RepoSection key={r.name} client={client} repo={r} />
+        ))}
+        {!repos.length && <p className="muted">Push a branch named after an issue, like kai-7, and its repository shows up here.</p>}
+      </div>
+    </main>
+  );
+}
+
+function RepoSection({ client, repo }: { client: KaishaClient; repo: CodeRepo }) {
+  const open = useSelector(client, (s) => selectOpenBranches(s, repo.name));
+  return (
+    <section>
+      <h2>{repo.name}</h2>
+      <div className="muted small">
+        <Dotted>
+          <a href={`https://github.com/${repo.name}/commits/${repo.branch}`} target="_blank" rel="noreferrer">
+            {repo.branch}
+          </a>
+          {CHECKS[repo.checks] && <Checks checks={repo.checks} />}
+          {repo.title}
+          {repo.by}
+          {when(repo.at)}
+        </Dotted>
+      </div>
+      {open.length ? (
+        <ul className="code-changes">
+          {open.map((c) => (
+            <ChangeRow key={c.id} client={client} change={c}>
+              {c.issues.map((n) => (
+                <a key={n} href={issueUrl(n)}>
+                  {ISSUE_PREFIX}-{n}{" "}
+                </a>
+              ))}
+            </ChangeRow>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No open branches.</p>
+      )}
+    </section>
   );
 }
 
