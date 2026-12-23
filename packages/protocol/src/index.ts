@@ -255,6 +255,8 @@ export const VerifyLinkRequest = z.object({ token: z.string().min(1).max(200) })
 
 export const RenameRequest = z.object({ name: UserName });
 
+export const CreateApiKeyRequest = z.object({ name: z.string().trim().min(1, "Say what it's for").max(80) });
+
 export const CreateChannelRequest = z.object({ name: ChannelName });
 
 export const MAX_MESSAGE_LENGTH = 10_000;
@@ -350,6 +352,11 @@ export type PushSubscriptionRequest = z.infer<typeof PushSubscriptionRequest>;
 // --- Responses ---
 
 export const UserResponse = z.object({ user: User });
+/** Lets an agent or script use the API as the person who made it. The key itself is only shown once. */
+export const ApiKey = z.object({ id: z.string(), name: z.string(), createdAt: z.number(), lastUsedAt: z.number().nullable() });
+export type ApiKey = z.infer<typeof ApiKey>;
+export const ApiKeysResponse = z.object({ keys: z.array(ApiKey) });
+export const NewApiKeyResponse = z.object({ key: ApiKey, secret: z.string() });
 export const ChannelResponse = z.object({ channel: Channel });
 export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
@@ -446,6 +453,10 @@ export const SyncFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset") }),
 ]);
 export type SyncFrame = z.infer<typeof SyncFrame>;
+
+/** What happened after a point in the event log, for clients that ask instead of listening. */
+export const EventsResponse = z.object({ frames: z.array(SyncFrame), seq: z.number() });
+export type EventsResponse = z.infer<typeof EventsResponse>;
 
 export const SESSION_COOKIE = "kaisha_session";
 /** A customer's session. Only the support page's routes ever read it. */

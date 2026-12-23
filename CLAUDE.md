@@ -18,6 +18,17 @@ apps/web            React UI that renders from the client's state, and the custo
 SQLite is a deliberate choice for the dogfood phase. Postgres is the planned
 path if we run multiple server processes or sell multi-tenant.
 
+## Agent native
+
+A core tenet: **anything a person can do in Kaisha, their agent can do through the
+API.** The UI has no private doors; it uses the same routes.
+
+- Agents send `Authorization: Bearer <key>` and act as whoever made the key.
+- `reference.ts` describes every route and is served at `/api/docs`. A test fails
+  if a route is missing from it, so document a route in the change that adds it.
+- Write errors that tell the caller what to do next. Agents read them too.
+- Only managing keys needs the app itself, so a leaked key can't make more.
+
 ## Code standards
 
 - **Minimal abstractions.** Abstractions are discovered while building, not
@@ -112,6 +123,7 @@ Companies, their people (`contacts`) and their requests (`conversations`) live i
 npm install
 npm run dev        # server :8787 (dev login on) + Vite :5173
 npm test           # vitest
+npm run key -w @kaisha/server -- <email> "<what for>"   # make an API key on the server
 npm run check      # typecheck, tests and build, in parallel
 ```
 

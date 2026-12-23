@@ -261,6 +261,16 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX support_messages_conversation ON support_messages(conversation_id, id);
   `,
+  `
+  CREATE TABLE api_keys (
+    id TEXT PRIMARY KEY,
+    secret_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

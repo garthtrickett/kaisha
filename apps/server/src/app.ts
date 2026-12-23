@@ -1,6 +1,6 @@
-import type { Snapshot } from "@kaisha/protocol";
+import type { EventsResponse, Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { authRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
+import { authRoutes, keyRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
 import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
 import { HttpError } from "./http";
@@ -8,7 +8,8 @@ import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
 import { pushRoutes } from "./push";
 import { portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
-import { currentSeq } from "./sync";
+import { apiReference } from "./reference";
+import { backlog, currentSeq } from "./sync";
 
 export type AppDeps = AuthDeps & ChatDeps & SupportDeps & { mail: MailGateway };
 
@@ -26,8 +27,16 @@ export function createApp(deps: AppDeps) {
   app.route("/api/auth", authRoutes(deps));
   app.route("/api/support", portalRoutes(deps));
 
+  app.get("/api/docs", (c) => c.text(apiReference(deps.appUrl), 200, { "content-type": "text/markdown; charset=utf-8" }));
+
   app.use("/api/*", requireUser(db));
   app.route("/api/me", meRoutes(deps));
+  app.route("/api/keys", keyRoutes(deps));
+  app.get("/api/events", (c) => {
+    const after = Number(c.req.query("after"));
+    if (!c.req.query("after") || !Number.isSafeInteger(after) || after < 0) throw new HttpError(400, "Pass ?after=<seq>, starting with the snapshot's seq");
+    return c.json<EventsResponse>({ frames: [...backlog(db, after, c.get("user").id)], seq: currentSeq(db) });
+  });
   app.get("/api/snapshot", (c) => {
     const me = c.get("user");
     const items = openItems(db, me.id);

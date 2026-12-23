@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "KAISHA_DEV_LOGIN=1 tsx watch src/main.ts",
-    "start": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "key": "tsx src/key.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

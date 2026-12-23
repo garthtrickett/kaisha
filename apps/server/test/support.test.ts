@@ -89,7 +89,7 @@ describe("support", () => {
     const { request } = await ask(cleo, "Help");
     // The same session, also under the team's cookie name.
     const cookies = [cleo, cleo.replace("kaisha_support", "kaisha_session")];
-    const paths = app.routes.filter((r) => r.method !== "ALL" && !/^\/api\/(auth|support|health)/.test(r.path));
+    const paths = app.routes.filter((r) => r.method !== "ALL" && !/^\/api\/(auth|support|health|docs)/.test(r.path));
     expect(paths.length).toBeGreaterThan(25);
     for (const cookie of cookies) {
       for (const { method, path } of paths) {

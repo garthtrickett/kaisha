@@ -4,6 +4,7 @@
  * shell runs whatever `nextActions` asks for.
  */
 import {
+  ApiKeysResponse,
   AttachmentResponse,
   AuthConfig,
   ChannelResponse,
@@ -17,6 +18,7 @@ import {
   MailThreadsResponse,
   MessagePage,
   MessageResponse,
+  NewApiKeyResponse,
   PushKeyResponse,
   SearchResponse,
   Snapshot,
@@ -24,6 +26,7 @@ import {
   SupportMessagesResponse,
   SyncFrame,
   UserResponse,
+  type ApiKey,
   type Attachment,
   type Channel,
   type Contact,
@@ -459,6 +462,19 @@ export class KaishaClient {
 
   fileUrl(attachment: Attachment): string {
     return `${this.baseUrl}/api/files/${enc(attachment.id)}`;
+  }
+
+  async apiKeys(): Promise<readonly ApiKey[]> {
+    return (await this.api("/api/keys", ApiKeysResponse)).keys;
+  }
+
+  /** The secret can't be read again later. */
+  createApiKey(name: string): Promise<{ key: ApiKey; secret: string }> {
+    return this.api("/api/keys", NewApiKeyResponse, { method: "POST", body: { name } });
+  }
+
+  async deleteApiKey(id: string): Promise<void> {
+    await this.api(`/api/keys/${enc(id)}`, z.unknown(), { method: "DELETE" });
   }
 
   async pushKey(): Promise<string> {

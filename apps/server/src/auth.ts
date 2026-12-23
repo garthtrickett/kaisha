@@ -1,11 +1,13 @@
-/** Auth slice: users, sessions and magic-link sign-in. */
+/** Auth slice: users, sessions, magic-link sign-in and API keys. */
 import { createHash } from "node:crypto";
 import {
+  CreateApiKeyRequest,
   DevLoginRequest,
   LinkRequest,
   RenameRequest,
   SESSION_COOKIE,
   VerifyLinkRequest,
+  type ApiKey,
   type AuthConfig,
   type User,
 } from "@kaisha/protocol";
@@ -94,8 +96,32 @@ export function userForToken(db: Db, token: string): User | null {
   return row ? toUser(row) : null;
 }
 
+/** The key in an Authorization header; null when it isn't that kind of request. */
+export const bearer = (header: string | undefined): string | null => /^Bearer\s+(\S+)\s*$/i.exec(header ?? "")?.[1] ?? null;
+
+/** Whoever made the key: it can do what they can. */
+export function userForApiKey(db: Db, secret: string): User | null {
+  const row = db
+    .prepare("UPDATE api_keys SET last_used_at = ? WHERE secret_hash = ? RETURNING user_id")
+    .get(Date.now(), hashToken(secret)) as { user_id: string } | undefined;
+  return (row && listUsers(db).find((u) => u.id === row.user_id)) ?? null;
+}
+
+export function createApiKey(db: Db, userId: string, name: string): { key: ApiKey; secret: string } {
+  const secret = `kaisha_${newToken()}`;
+  const key: ApiKey = { id: newId(), name, createdAt: Date.now(), lastUsedAt: null };
+  db.prepare("INSERT INTO api_keys (id, secret_hash, user_id, name, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    key.id,
+    hashToken(secret),
+    userId,
+    key.name,
+    key.createdAt,
+  );
+  return { key, secret };
+}
+
 /**
- * Ends sessions and notifications of people no longer on the allowlist. Run at startup, which is
+ * Ends sessions, API keys and notifications of people no longer on the allowlist. Run at startup, which is
  * the only time the allowlist can change.
  */
 export function revokeDisallowedSessions(db: Db, allowed: readonly string[], devLogin: boolean): void {
@@ -105,15 +131,23 @@ export function revokeDisallowedSessions(db: Db, allowed: readonly string[], dev
     if (ok) continue;
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(u.id);
     db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").run(u.id);
+    db.prepare("DELETE FROM api_keys WHERE user_id = ?").run(u.id);
   }
 }
 
 export const requireUser =
   (db: Db): MiddlewareHandler<AuthedEnv> =>
   async (c, next) => {
+    const secret = bearer(c.req.header("authorization"));
+    if (secret !== null) {
+      const owner = userForApiKey(db, secret);
+      if (!owner) throw new HttpError(401, "This API key isn't valid. Make a new one in Kaisha's settings.");
+      c.set("user", owner);
+      return next();
+    }
     const token = getCookie(c, SESSION_COOKIE);
     const user = token ? userForToken(db, token) : null;
-    if (!user) throw new HttpError(401, "Not signed in");
+    if (!user) throw new HttpError(401, "Not signed in. Agents and scripts: see /api/docs");
     c.set("user", user);
     await next();
   };
@@ -212,6 +246,32 @@ export function authRoutes(deps: AuthDeps) {
       const token = getCookie(c, SESSION_COOKIE);
       if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
       deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      return c.json({ ok: true });
+    });
+}
+
+/** Only from the app itself: a leaked key must not be able to make more keys. */
+export function keyRoutes({ db }: { db: Db }) {
+  return new Hono<AuthedEnv>()
+    .use(async (c, next) => {
+      if (bearer(c.req.header("authorization")) !== null) throw new HttpError(403, "API keys can only be managed in Kaisha's settings");
+      await next();
+    })
+    .get("/", (c) => {
+      const keys = db
+        .prepare(
+          `SELECT id, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM api_keys
+           WHERE user_id = ? ORDER BY created_at DESC`,
+        )
+        .all(c.get("user").id) as ApiKey[];
+      return c.json({ keys });
+    })
+    .post("/", async (c) => {
+      const { name } = await parseBody(c, CreateApiKeyRequest);
+      return c.json(createApiKey(db, c.get("user").id, name), 201);
+    })
+    .delete("/:id", (c) => {
+      db.prepare("DELETE FROM api_keys WHERE id = ? AND user_id = ?").run(c.req.param("id"), c.get("user").id);
       return c.json({ ok: true });
     });
 }

@@ -56,7 +56,7 @@ describe("live sync over WebSocket", () => {
       appUrl: "http://kaisha.test",
       allowedEmails: [],
       support: { name: "Support", hint: "" },
-    sendMail: async () => {},
+      sendMail: async () => {},
       filesDir: tempDir(),
     });
     server = started.server;
@@ -89,6 +89,20 @@ describe("live sync over WebSocket", () => {
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
     const evil = new WebSocket(`ws://${base}/ws`, { headers: { cookie, origin: "https://evil.example" } });
     await expect(new Promise((_, rej) => evil.on("error", rej))).rejects.toThrow(/403/);
+  });
+
+  it("lets an agent listen with its API key, and nobody with a wrong one", async () => {
+    const { base, http } = await start();
+    const json = { "content-type": "application/json" };
+    const login = await http("/api/auth/dev-login", { method: "POST", headers: json, body: JSON.stringify({ name: "alice" }) });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const made = await http("/api/keys", { method: "POST", headers: { ...json, cookie }, body: JSON.stringify({ name: "Agent" }) });
+    const { secret } = await made.json();
+    const ws = new WebSocket(`ws://${base}/ws?after=0`, { headers: { authorization: `Bearer ${secret}` } });
+    expect(await collect(ws, 1)).toMatchObject([{ event: { type: "user.joined" } }]);
+    ws.close();
+    const wrong = new WebSocket(`ws://${base}/ws`, { headers: { cookie, authorization: "Bearer nope" } });
+    await expect(new Promise((_, rej) => wrong.on("error", rej))).rejects.toThrow(/401/);
   });
 
   it("replays missed events from the cursor, then streams live ones", async () => {

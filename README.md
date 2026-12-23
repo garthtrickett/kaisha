@@ -11,6 +11,7 @@ Early days. We're building it for our own team first.
 - Email: read, search, answer and send from a connected Gmail account, with new mail from people in the inbox
 - Support: customers ask for help on their own page, and the whole team sees and answers it
 - Issues: list and board, comments, labels, and turning a message into an issue
+- Agent native: anything you can do, your agents can do through the API
 - Works through dropped connections, and on phones as a home-screen app
 
 **Next:** whatever we miss most while using it.
@@ -26,6 +27,15 @@ npm run check   # typecheck, tests and build
 ```
 
 `npm run dev` lets you sign in with just a name.
+
+## Use it from an agent
+
+Make an API key in Settings, then point your agent at `/api/docs` on your Kaisha. It describes every route.
+
+```sh
+curl https://kaisha.example.com/api/docs
+curl -H "Authorization: Bearer $KAISHA_KEY" https://kaisha.example.com/api/snapshot
+```
 
 ## Run it for a team
 
