@@ -21,6 +21,7 @@ import {
   SupportMessageResponse,
   SupportMessagesResponse,
   UpdateIssueRequest,
+  type CodeChange,
   type Conversation,
   type InboxItem,
   type Issue,
@@ -109,6 +110,9 @@ function messageLine(s: Snapshot, m: Message): string {
   return `[${time(m.createdAt)}] ${nameOf(s, m.authorId)}: ${m.deletedAt ? "(deleted)" : m.body}${files} (id ${m.id}${replies})`;
 }
 
+const codeLine = (c: CodeChange): string =>
+  `${c.state === "landed" ? "Landed" : c.state === "deleted" ? "Deleted" : "In progress"}, ${c.checks === "none" ? "no test results" : `tests ${c.checks}`}: ${c.branch} in ${c.repo}, "${c.title}" by ${c.by} (${c.url})`;
+
 /** The item with when it last changed, so finishing it never hides something newer. */
 const itemRef = (item: InboxItem): string => `${item.id}@${item.at}`;
 
@@ -116,6 +120,7 @@ function inboxLine(s: Snapshot, item: InboxItem): string {
   const end = `(item ${itemRef(item)})`;
   if (!("channelId" in item)) {
     const { cause } = item;
+    if (cause.kind === "checks") return `Tests failed on ${cause.branch} in ${cause.repo}, for ${ISSUE_PREFIX}-${cause.issueNumber}: ${cause.url} ${end}`;
     return cause.kind === "support" ? `Customer request ${cause.conversationId}, ${cause.title}: ${cause.preview} ${end}` : `Email from ${cause.from}: ${cause.subject} ${end}`;
   }
   const { cause, channelId } = item;
@@ -162,6 +167,8 @@ const instructions = (s: Snapshot, access: AgentAccess): string => {
   return `Kaisha is where this team keeps its issues and talks. You're a teammate there called ${s.me.name}, an agent of ${person}'s, and what you write appears under your name. When the person you're working with says "me", in Kaisha they're most likely ${person}.
 
 Use it when they mention Kaisha, an issue like ${ISSUE_PREFIX}-1, their issues, or telling the team something. Before opening an issue, search for one that's already there. When you work on an issue, set it to in_progress, and when it's finished set it to done with a comment saying what was done. Don't post in channels unless asked: everyone sees it.
+
+Work on short branches that land on the main branch within a day. Name an issue's branch kai-7 and nothing more, as its title may be private, and put "Fixes KAI-7" in the commit that finishes it. Where the repository is connected, get_issue then shows the branch and its test results, and landing it finishes the issue.
 ${access.support === "none" ? "" : `
 Customers' requests for help are here too. You draft replies and a person sends them. Say only what you know to be true, and don't promise dates or features. Leave patients' details out of everything you write.
 `}
@@ -250,8 +257,9 @@ function kaisha(s: Snapshot, access: AgentAccess, call: ReturnType<typeof caller
       const found = findIssue(s, issue);
       const { messages, hasMore } = await page(found.channelId, "limit=50");
       const opened = `Opened by ${nameOf(s, found.creatorId)} on ${time(found.createdAt)}, last changed ${time(found.updatedAt)}`;
+      const code = s.code.filter((c) => c.issues.includes(found.number));
       const comments = listOr(messages.map((m) => messageLine(s, m)), "None.");
-      return say(`${saved(found)}\n${opened}\n\n${found.description || "(no description)"}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
+      return say(`${saved(found)}\n${opened}\n\n${found.description || "(no description)"}${code.length ? `\n\nCode:\n${code.map(codeLine).join("\n")}` : ""}\n\nComments${hasMore ? ", the latest 50" : ""}:\n${comments}`);
     },
   );
 

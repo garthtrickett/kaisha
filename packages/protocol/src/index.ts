@@ -93,6 +93,28 @@ export const Issue = z.object({
 });
 export type Issue = z.infer<typeof Issue>;
 
+/** Code for one or more issues: a branch, or a commit made straight on the main branch. */
+export const CodeChange = z.object({
+  id: z.string(),
+  version: z.number(),
+  /** "owner/name" */
+  repo: z.string(),
+  branch: z.string(),
+  /** The commit whose tests count. Once landed, that's the main branch's. */
+  sha: z.string(),
+  /** The latest commit's first line. */
+  title: z.string(),
+  url: z.string(),
+  /** Numbers of the issues it's for. */
+  issues: z.array(z.number()),
+  state: z.enum(["open", "landed", "deleted"]),
+  checks: z.enum(["none", "running", "passed", "failed"]),
+  /** Who pushed it, as GitHub knows them. */
+  by: z.string(),
+  at: z.number(),
+});
+export type CodeChange = z.infer<typeof CodeChange>;
+
 /** What someone hasn't seen in a channel. */
 export const Unread = z.object({ count: z.number(), mentions: z.number() });
 export type Unread = z.infer<typeof Unread>;
@@ -149,7 +171,21 @@ export const SupportInboxItem = z.object({
 });
 export type SupportInboxItem = z.infer<typeof SupportInboxItem>;
 
-export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem]);
+/** Tests failed on code for an issue. Done by itself once they pass. */
+export const CodeInboxItem = z.object({
+  ...inboxItem,
+  cause: z.object({
+    kind: z.literal("checks"),
+    issueNumber: z.number(),
+    repo: z.string(),
+    branch: z.string(),
+    /** Where to see what failed. */
+    url: z.string(),
+  }),
+});
+export type CodeInboxItem = z.infer<typeof CodeInboxItem>;
+
+export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem, CodeInboxItem]);
 export type InboxItem = z.infer<typeof InboxItem>;
 
 export const MailAddress = z.object({ name: z.string(), address: z.string() });
@@ -443,6 +479,7 @@ export const Snapshot = z.object({
   companies: z.array(Company).default([]),
   contacts: z.array(Contact).default([]),
   conversations: z.array(Conversation).default([]),
+  code: z.array(CodeChange).default([]),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -473,6 +510,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("contact.saved"), contact: Contact }),
   z.object({ type: z.literal("conversation.saved"), conversation: Conversation }),
   z.object({ type: z.literal("support.message"), message: SupportMessage }),
+  z.object({ type: z.literal("code.saved"), change: CodeChange }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 
@@ -482,6 +520,17 @@ export const SyncFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset") }),
 ]);
 export type SyncFrame = z.infer<typeof SyncFrame>;
+
+/** The connection to GitHub: its app, and the repositories it was given. */
+export const GitHubStatus = z.object({
+  app: z.object({ name: z.string(), url: z.string(), installUrl: z.string() }).nullable(),
+  repos: z.array(z.object({ name: z.string(), private: z.boolean() })),
+});
+export type GitHubStatus = z.infer<typeof GitHubStatus>;
+
+/** What a browser posts to GitHub, as a form, to make the app. */
+export const GitHubSetup = z.object({ action: z.string(), manifest: z.string() });
+export type GitHubSetup = z.infer<typeof GitHubSetup>;
 
 /** What happened after a point in the event log, for clients that ask instead of listening. */
 export const EventsResponse = z.object({ frames: z.array(SyncFrame), seq: z.number() });

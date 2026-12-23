@@ -12,10 +12,11 @@ import { createApp, type AppDeps } from "./app";
 import { revokeDisallowedSessions } from "./auth";
 import { deleteAbandonedFiles, ensureDefaultChannel } from "./chat";
 import { connectGmail, type Mailbox } from "./email";
+import { catchUp, createGitHub } from "./github";
 import { createNotify } from "./push";
 import { Hub } from "./sync";
 
-export interface ServerOptions extends Omit<AppDeps, "live" | "notify" | "mail"> {
+export interface ServerOptions extends Omit<AppDeps, "live" | "notify" | "mail" | "github"> {
   /** Gmail accounts to connect, each to the person with that address. */
   mailboxes?: readonly Mailbox[];
   port: number;
@@ -58,7 +59,12 @@ export function startServer(opts: ServerOptions): Promise<{ server: Server; port
 
   const hub = new Hub();
   const mail = connectGmail(db, hub, opts.mailboxes ?? []);
-  const app = createApp({ ...opts, live: hub, mail, notify: createNotify(db, opts.appUrl) });
+  const github = createGitHub(fetch);
+  const app = createApp({ ...opts, live: hub, mail, github, notify: createNotify(db, opts.appUrl) });
+
+  const askForMissed = () => void catchUp({ db, github }).catch((err: unknown) => console.error("Could not catch up with GitHub:", err));
+  setTimeout(askForMissed, 5000).unref(); // once we can take what it sends
+  setInterval(askForMissed, 60 * 60_000).unref();
 
   if (opts.webDist && existsSync(opts.webDist)) {
     const root = relative(process.cwd(), opts.webDist);

@@ -1,0 +1,120 @@
+/** Pure: what a push or a test result means for our issues. */
+import { ISSUE_PREFIX, type CodeChange } from "@kaisha/protocol";
+import { z } from "zod";
+
+// --- What GitHub sends, as far as we use it ---
+
+export const Push = z.object({
+  /** "refs/heads/<branch>", or a tag. */
+  ref: z.string(),
+  after: z.string(),
+  deleted: z.boolean(),
+  pusher: z.object({ name: z.string() }),
+  head_commit: z.object({ message: z.string() }).nullable(),
+  commits: z.array(
+    z.object({
+      id: z.string(),
+      message: z.string(),
+      url: z.string(),
+      /** False if it was already on another branch. */
+      distinct: z.boolean(),
+      author: z.object({ name: z.string(), username: z.string().optional() }),
+    }),
+  ),
+  repository: z.object({
+    full_name: z.string(),
+    html_url: z.string(),
+    default_branch: z.string(),
+    /** In seconds. */
+    pushed_at: z.number(),
+  }),
+});
+export type Push = z.infer<typeof Push>;
+
+export const CheckRun = z.object({ status: z.string(), conclusion: z.string().nullable() });
+export type CheckRun = z.infer<typeof CheckRun>;
+
+// --- Which issues ---
+
+const NAMED = `(?<![a-z0-9])${ISSUE_PREFIX}-(\\d+)(?![0-9])`;
+const numbers = (text: string, pattern: string): number[] => [...text.matchAll(new RegExp(pattern, "gi"))].map((m) => Number(m[1]));
+
+export const issuesIn = (text: string): number[] => numbers(text, NAMED);
+/** "Fixes KAI-7", in the ways GitHub accepts for its own issues. */
+export const issuesFixedIn = (text: string): number[] => numbers(text, `\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+${NAMED}`);
+
+const unique = (list: readonly number[]): number[] => [...new Set(list)];
+const firstLine = (text: string): string => text.split("\n", 1)[0]!.slice(0, 200);
+
+// --- What a push does ---
+
+export type NewChange = Omit<CodeChange, "version">;
+export type PushOutcome = Readonly<{
+  changes: readonly NewChange[];
+  /** Issues someone has begun working on. */
+  started: readonly number[];
+  finished: readonly number[];
+}>;
+const NOTHING: PushOutcome = { changes: [], started: [], finished: [] };
+
+/** `known` is every change we have in this repository. */
+export function afterPush(push: Push, known: readonly CodeChange[], isIssue: (n: number) => boolean): PushOutcome {
+  const branch = /^refs\/heads\/(.+)$/s.exec(push.ref)?.[1];
+  if (!branch) return NOTHING;
+  const { full_name: repo, html_url, default_branch, pushed_at } = push.repository;
+  const at = pushed_at * 1000;
+  if (branch === default_branch) return push.deleted ? NOTHING : afterLanding(push, branch, at, known, isIssue);
+
+  const id = `${repo}:${branch}`;
+  const before = known.find((c) => c.id === id);
+  if (before && before.at > at) return NOTHING; // delivered late
+  if (push.deleted) return before?.state === "open" ? { ...NOTHING, changes: [{ ...before, state: "deleted", at }] } : NOTHING;
+
+  const named = unique(issuesIn(branch)).filter(isIssue);
+  // Not those that came along from another branch: they're about that one's issues.
+  const inCommits = push.commits.filter((c) => c.distinct).flatMap((c) => issuesIn(c.message));
+  const issues = unique([...named, ...(before?.state === "open" ? before.issues : []), ...inCommits.filter(isIssue)]);
+  if (!issues.length) return NOTHING;
+  const change: NewChange = {
+    id,
+    repo,
+    branch,
+    sha: push.after,
+    title: firstLine(push.head_commit?.message ?? ""),
+    url: `${html_url}/compare/${default_branch}...${branch.split("/").map(encodeURIComponent).join("/")}`,
+    issues,
+    state: "open",
+    checks: before?.sha === push.after ? before.checks : "none",
+    by: push.pusher.name,
+    at,
+  };
+  return { changes: [change], started: named.length ? named : issues, finished: [] };
+}
+
+function afterLanding(push: Push, branch: string, at: number, known: readonly CodeChange[], isIssue: (n: number) => boolean): PushOutcome {
+  const { full_name: repo } = push.repository;
+  const shas = new Set([push.after, ...push.commits.map((c) => c.id)]);
+  // From here on, what counts is whether the main branch's tests pass with it.
+  const landed = known
+    .filter((c) => c.state === "open" && shas.has(c.sha))
+    .map((c): NewChange => ({ ...c, state: "landed", sha: push.after, checks: "none", at }));
+  const covered = new Set(landed.flatMap((c) => c.issues));
+  const direct = push.commits.flatMap((c): NewChange[] => {
+    const id = `${repo}@${c.id}`;
+    const issues = unique(issuesIn(c.message)).filter((n) => isIssue(n) && !covered.has(n));
+    if (!issues.length || known.some((k) => k.id === id)) return [];
+    const by = c.author.username ?? c.author.name;
+    return [{ id, repo, branch, sha: push.after, title: firstLine(c.message), url: c.url, issues, state: "landed", checks: "none", by, at }];
+  });
+  return { changes: [...landed, ...direct], started: [], finished: unique(push.commits.flatMap((c) => issuesFixedIn(c.message))).filter(isIssue) };
+}
+
+// --- What tests do ---
+
+/** One failure is enough to say so, even while others are still running. */
+export function resultOf(runs: readonly CheckRun[]): CodeChange["checks"] {
+  if (runs.some((r) => ["failure", "timed_out", "startup_failure", "action_required"].includes(r.conclusion ?? ""))) return "failed";
+  if (runs.some((r) => r.status !== "completed")) return "running";
+  // Those that were canceled, or replaced by a newer run, say nothing.
+  return runs.some((r) => r.conclusion === "success") ? "passed" : "none";
+}

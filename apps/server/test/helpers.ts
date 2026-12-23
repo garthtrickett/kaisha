@@ -6,6 +6,7 @@ import { expect, onTestFinished } from "vitest";
 import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
+import { createGitHub } from "../src/github";
 import type { MailGateway, OutgoingEmail, SendResult } from "../src/email";
 import type { Mail } from "../src/mail";
 import type { Notification } from "../src/push";
@@ -17,7 +18,7 @@ export function tempDir(): string {
   return dir;
 }
 
-export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {}) {
+export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
@@ -47,6 +48,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
     live,
     notify: (to, notification) => to.length && notified.push({ to, notification }),
     mail: mailGateway,
+    github: createGitHub(opts.github ?? (async () => new Response("{}", { status: 404 }))),
     filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",

@@ -1,5 +1,5 @@
 /** Inbox slice: everything that needs someone, in one list. Other slices put things in with `deliver`. */
-import { UpdateInboxRequest, type EmailInboxItem, type InboxItem, type SupportInboxItem, type TeamInboxItem } from "@kaisha/protocol";
+import { UpdateInboxRequest, type CodeInboxItem, type EmailInboxItem, type InboxItem, type SupportInboxItem, type TeamInboxItem } from "@kaisha/protocol";
 import { Hono } from "hono";
 import type { AuthedEnv } from "./auth";
 import { transaction, type Db } from "./db";
@@ -11,7 +11,7 @@ import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 export type InboxEntry = Readonly<{ userId: string; subject: string; at?: number; about: About }>;
 
 type Common = "id" | "version" | "state" | "at";
-type About = Omit<TeamInboxItem, Common> | Omit<EmailInboxItem, Common> | Omit<SupportInboxItem, Common>;
+type About = Omit<TeamInboxItem, Common> | Omit<EmailInboxItem, Common> | Omit<SupportInboxItem, Common> | Omit<CodeInboxItem, Common>;
 
 /** Plenty to work through. Older ones come back into view, on the next load, as these are done. */
 const MAX_OPEN = 200;
@@ -64,6 +64,12 @@ export function setItemState(db: Db, userId: string, before: InboxItem, state: I
   const item: InboxItem = { ...before, state, version: before.version + 1 };
   db.prepare("UPDATE inbox_items SET state = ?, version = ? WHERE id = ?").run(item.state, item.version, item.id);
   return { item, recorded: recordEvent(db, { type: "inbox.updated", item }, [userId]) };
+}
+
+/** Takes a subject out of everyone's inbox, until something new happens. Call inside a transaction. */
+export function finishForAll(db: Db, subject: string): Recorded[] {
+  const rows = db.prepare("SELECT * FROM inbox_items WHERE subject = ? AND state != 'done'").all(subject) as (ItemRow & { user_id: string })[];
+  return rows.map((r) => setItemState(db, r.user_id, toItem(r), "done").recorded);
 }
 
 export interface InboxDeps {

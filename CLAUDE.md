@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, agents, chat, email, issues, inbox, support, push, sync
+apps/server         vertical slices: auth, agents, chat, email, github, issues, inbox, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/web            React UI that renders from the client's state, and the customers' support page
 ```
@@ -116,6 +116,20 @@ ever changed in Gmail, and nothing is deleted. Changes made here are saved as
 - **A send never repeats.** `mail_sends` claims the `clientId` first. If the
   outcome is unknown the user is told, not retried.
 - Never run tests or a dev server against a real mailbox.
+
+## Code and GitHub
+
+`apps/server/src/github` shows branches, commits and test results on the issues
+they name. We work trunk-based: short branches, landed on `main` within a day.
+
+- **GitHub holds the code, we hold links.** Pushes arrive signed at
+  `/api/github/webhook`. For tests the event is only a nudge: ask GitHub how they
+  all are. What failed to arrive is asked for again at start and every hour.
+- `rules.ts` decides what a push means. A branch named `kai-7` starts KAI-7, and
+  `Fixes KAI-7` reaching the main branch finishes it.
+- **This repo is public.** Name branches `kai-7` and nothing more: an issue's
+  title can hold a customer's name.
+- Never point tests at the real GitHub: `setup({ github })` takes a fake.
 
 ## Customers and support
 

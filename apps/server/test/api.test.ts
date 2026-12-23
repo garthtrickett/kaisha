@@ -38,7 +38,7 @@ describe("API reference", () => {
   it("describes every route an agent can call, and no others", () => {
     const { app } = setup();
     const routes = app.routes
-      .filter((r) => r.method !== "ALL" && !/^\/api\/(auth|support|health|docs|agents)/.test(r.path))
+      .filter((r) => r.method !== "ALL" && !/^\/api\/(auth|support|health|docs|agents|github\/(webhook|created))/.test(r.path))
       .map((r) => `${r.method} ${r.path}`);
     expect([...documentedRoutes].sort()).toEqual([...new Set(routes)].sort());
   });

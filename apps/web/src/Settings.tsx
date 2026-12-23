@@ -1,6 +1,7 @@
 import type { KaishaClient } from "@kaisha/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Agents } from "./Agents";
+import { GitHubSettings } from "./Code";
 import { pushState, turnOffPush, turnOnPush, type PushState } from "./push";
 import { useSelector } from "./useSelector";
 
@@ -48,6 +49,7 @@ export function SettingsDialog({ client, onClose }: { client: KaishaClient; onCl
       </form>
       <Notifications client={client} />
       <Agents client={client} />
+      <GitHubSettings client={client} />
       <div className="row between">
         <button onClick={() => void signOut()}>Sign out</button>
         <button onClick={() => dialog.current?.close()}>Close</button>

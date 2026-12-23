@@ -9,6 +9,7 @@ import {
 } from "@kaisha/protocol";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Body } from "./Body";
+import { IssueCode } from "./Code";
 import { Composer } from "./Composer";
 import { Timeline } from "./Messages";
 import { ISSUES_URL, channelUrl, issueUrl } from "./route";
@@ -264,6 +265,7 @@ export function IssuePage({ client, number }: { client: KaishaClient; number: nu
             </>
           )}
         </p>
+        <IssueCode client={client} number={issue.number} />
       </div>
       <Timeline key={issue.channelId} client={client} channelId={issue.channelId} empty="No comments yet." />
       <Composer key={`composer:${issue.channelId}`} client={client} channelId={issue.channelId} placeholder="Add a comment" />

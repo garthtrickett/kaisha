@@ -6,6 +6,7 @@
 import type {
   Attachment,
   Channel,
+  CodeChange,
   Company,
   Contact,
   Conversation,
@@ -79,6 +80,8 @@ export type State = Readonly<{
   inbox: Readonly<Record<string, InboxItem>>;
   /** The user's connected email address. */
   mailbox: string | null;
+  /** Branches and commits, by which issues they're for. */
+  code: Readonly<Record<string, CodeChange>>;
   /** Loaded email conversations, oldest message first. */
   mail: Readonly<Record<string, readonly MailMessage[]>>;
   /** Loaded conversations that have changed on the server since. */
@@ -120,6 +123,7 @@ export const initialState: State = {
   issues: {},
   inbox: {},
   mailbox: null,
+  code: {},
   mail: {},
   staleMail: [],
   mailRevision: 0,
@@ -201,6 +205,7 @@ export function present(state: State, p: Proposal): State {
         unread: p.snapshot.unread,
         inbox: byId(p.snapshot.inbox.items),
         mailbox: p.snapshot.mailbox,
+        code: byId(p.snapshot.code),
         companies: byId(p.snapshot.companies),
         contacts: byId(p.snapshot.contacts),
         conversations: byId(p.snapshot.conversations),
@@ -387,6 +392,10 @@ function applyEvent(state: State, event: ServerEvent): State {
       return acceptConversation(state, event.conversation);
     case "support.message":
       return acceptSupport(state, [event.message]);
+    case "code.saved": {
+      const { change } = event;
+      return { ...state, code: { ...state.code, [change.id]: newest(state.code[change.id], change) } };
+    }
   }
 }
 
@@ -601,6 +610,12 @@ export const selectIssue = (s: State, number: number): Issue | null => {
   return issue ? viewIssue(s, issue) : null;
 };
 
+/** The code for an issue, latest first. */
+export const selectCode = (s: State, number: number): readonly CodeChange[] =>
+  Object.values(s.code)
+    .filter((c) => c.issues.includes(number))
+    .sort((a, b) => b.at - a.at);
+
 /** Everything not done yet, latest activity first. */
 export const selectInbox = (s: State): readonly InboxItem[] =>
   Object.values(s.inbox)
@@ -618,6 +633,7 @@ function isOnScreen(s: State, item: InboxItem): boolean {
       const id = item.cause.conversationId;
       return s.openConversationId === id && s.loadedConversations.includes(id);
     }
+    if (item.cause.kind === "checks") return false; // seeing the issue isn't seeing what failed
     const id = item.cause.mailThreadId;
     return s.openMailId === id && s.mail[id] !== undefined && !s.staleMail.includes(id);
   }

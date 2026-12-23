@@ -101,6 +101,17 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
     ],
   },
   {
+    title: "Code",
+    routes: [
+      {
+        route: "GET /api/github",
+        about:
+          "Whether GitHub is connected, and its repositories. Which code belongs to an issue is in the snapshot's `code`: a branch or commit counts if its name or message has the issue in it, like `kai-7`. A commit saying `Fixes KAI-7` finishes the issue when it reaches the main branch.",
+      },
+      { route: "POST /api/github/connect", about: "Starts connecting it. Only for people, in the app." },
+    ],
+  },
+  {
     title: "Chat",
     routes: [
       { route: "POST /api/channels", about: "Creates a channel everyone can see.", body: CreateChannelRequest },

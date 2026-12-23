@@ -289,6 +289,23 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE conversations ADD COLUMN draft TEXT; -- JSON
   ALTER TABLE support_messages ADD COLUMN drafted_by TEXT;
   `,
+  `
+  CREATE TABLE code_changes (
+    id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    issues TEXT NOT NULL, -- JSON
+    state TEXT NOT NULL,
+    checks TEXT NOT NULL,
+    pushed_by TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX code_changes_by_commit ON code_changes (repo, sha);
+  `,
 ];
 
 export function openDb(path: string): Db {

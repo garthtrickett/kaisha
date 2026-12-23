@@ -97,6 +97,18 @@ function updateIssue(db: Db, issue: Issue): void {
   );
 }
 
+export function issueByNumber(db: Db, number: number): Issue | null {
+  const row = db.prepare("SELECT * FROM issues WHERE number = ?").get(number) as IssueRow | undefined;
+  return row ? toIssue(row) : null;
+}
+
+/** For changes nobody made by hand. Call inside a transaction, then broadcast the result after commit. */
+export function setIssueStatus(db: Db, before: Issue, status: Issue["status"]): Recorded {
+  const issue: Issue = { ...before, status, version: before.version + 1, updatedAt: Date.now() };
+  updateIssue(db, issue);
+  return recordEvent(db, { type: "issue.updated", issue });
+}
+
 // --- Routes ---
 
 export function issueRoutes({ db, live, notify }: { db: Db; live: Broadcaster; notify: Notify }) {

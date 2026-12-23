@@ -6,6 +6,8 @@
 import {
   AgentResponse,
   AgentsResponse,
+  GitHubSetup,
+  GitHubStatus,
   AttachmentResponse,
   AuthConfig,
   ChannelResponse,
@@ -472,6 +474,14 @@ export class KaishaClient {
   }
 
   /** The user's own agents. */
+  github(): Promise<GitHubStatus> {
+    return this.api("/api/github", GitHubStatus);
+  }
+
+  connectGitHub(): Promise<GitHubSetup> {
+    return this.api("/api/github/connect", GitHubSetup, { method: "POST" });
+  }
+
   async agents(): Promise<readonly Agent[]> {
     return (await this.api("/api/agents", AgentsResponse)).agents;
   }

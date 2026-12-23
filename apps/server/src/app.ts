@@ -7,6 +7,7 @@ import { agentRoutes } from "./agents";
 import { authRoutes, listUsers, meRoutes, type AuthDeps, type AuthedEnv, type Viewer } from "./auth";
 import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
+import { githubRoutes, listCode, type GitHubDeps } from "./github";
 import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
@@ -19,7 +20,7 @@ import { backlog, currentSeq } from "./sync";
 /** Under a minute, so nothing in between gives up on the connection first. */
 const MAX_WAIT_S = 50;
 
-export type AppDeps = AuthDeps & ChatDeps & SupportDeps & { mail: MailGateway };
+export type AppDeps = AuthDeps & ChatDeps & SupportDeps & GitHubDeps & { mail: MailGateway };
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -34,6 +35,8 @@ export function createApp(deps: AppDeps) {
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(deps));
   app.route("/api/support", portalRoutes(deps));
+  const github = githubRoutes(deps);
+  app.route("/api/github", github.open);
 
   app.get("/api/docs", (c) => c.text(apiReference(deps.appUrl), 200, { "content-type": "text/markdown; charset=utf-8" }));
 
@@ -77,6 +80,7 @@ export function createApp(deps: AppDeps) {
       inbox: inboxFor(c.var),
       mailbox: mailUserId && deps.mail.addressOf(mailUserId),
       ...(c.get("support") !== "none" ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
+      code: listCode(db),
       seq: currentSeq(db),
     });
   });
@@ -94,6 +98,7 @@ export function createApp(deps: AppDeps) {
   );
   app.route("/api/mail", mailRoutes(deps));
   app.route("/api/customers", supportRoutes(deps));
+  app.route("/api/github", github.team);
   app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

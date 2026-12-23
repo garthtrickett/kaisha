@@ -13,6 +13,7 @@ Early days. We're building it for our own team first.
 - Issues: list and board, comments, labels, and turning a message into an issue
 - Agents as teammates: with their own name, inbox and access, doing anything a person can through the API
 - Works through dropped connections, and on phones as a home-screen app
+- Branches, commits and test results from GitHub on the issues they're for: name a branch `kai-7`, or write `Fixes KAI-7`
 
 **Next:** whatever we miss most while using it.
 
@@ -27,6 +28,10 @@ npm run check   # typecheck, tests and build
 ```
 
 `npm run dev` lets you sign in with just a name.
+
+## Connect GitHub
+
+Settings, Connect GitHub. It makes a GitHub App of your own and asks which repositories it may use. Your Kaisha needs an address GitHub can reach.
 
 ## Use it from an agent
 
