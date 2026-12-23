@@ -35,7 +35,7 @@ export class GitHubError extends Error {
   }
 }
 
-const Delivery = z.object({ id: z.number(), guid: z.string(), event: z.string(), status_code: z.number(), delivered_at: z.string() });
+const Delivery = z.object({ id: z.union([z.number(), z.string()]), guid: z.string(), event: z.string(), status_code: z.number() });
 export type Delivery = z.infer<typeof Delivery>;
 
 const Commit = z.object({
@@ -57,6 +57,13 @@ function appToken({ client_id, pem }: App, now: number): string {
   return `${claims}.${createSign("RSA-SHA256").update(claims).sign(pem, "base64url")}`;
 }
 
+/** Whole numbers too large to be exact, like the ids of deliveries, stay text. */
+function parseExactly(text: string): unknown {
+  const keep = (_: string, value: unknown, context?: { source?: string }) =>
+    Number.isInteger(value) && !Number.isSafeInteger(value) ? context?.source : value;
+  return JSON.parse(text, keep);
+}
+
 export function createGitHub(fetchImpl: typeof fetch) {
   async function call<T extends z.ZodType>(path: string, schema: T, token: string | null, method = "GET", body?: unknown): Promise<z.infer<T>> {
     const res = await fetchImpl(API + path, {
@@ -70,9 +77,9 @@ export function createGitHub(fetchImpl: typeof fetch) {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(8000), // GitHub itself waits ten seconds for us
     });
-    const data: unknown = await res.json().catch(() => null);
+    const text = await res.text();
     if (!res.ok) throw new GitHubError(res.status, `GitHub: ${method} ${path} gave ${res.status}`);
-    return schema.parse(data);
+    return schema.parse(text ? parseExactly(text) : null);
   }
 
   const tokens = new Map<number, { token: string; until: number }>();
@@ -128,7 +135,7 @@ export function createGitHub(fetchImpl: typeof fetch) {
     },
 
     deliveries: (app: App) => call("/app/hook/deliveries?per_page=100", z.array(Delivery), appToken(app, Date.now())),
-    redeliver: (app: App, id: number) => call(`/app/hook/deliveries/${id}/attempts`, z.unknown(), appToken(app, Date.now()), "POST"),
+    redeliver: (app: App, id: Delivery["id"]) => call(`/app/hook/deliveries/${id}/attempts`, z.unknown(), appToken(app, Date.now()), "POST"),
   };
 }
 export type GitHub = ReturnType<typeof createGitHub>;

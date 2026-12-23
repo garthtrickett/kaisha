@@ -188,7 +188,7 @@ export function githubRoutes({ db, live, notify, appUrl, github }: GitHubDeps) {
 }
 
 /** Which deliveries never arrived. Pure. After a few tries it's our fault, and trying again won't help. */
-export function missed(deliveries: readonly Delivery[]): number[] {
+export function missed(deliveries: readonly Delivery[]): Delivery["id"][] {
   const ours = deliveries.filter((d) => EVENTS.includes(d.event));
   return [...new Set(ours.map((d) => d.guid))]
     .map((guid) => ours.filter((d) => d.guid === guid))
@@ -214,6 +214,8 @@ async function meetRepos({ db, live, github }: Pick<GitHubDeps, "db" | "live" | 
 export async function catchUp({ db, live, github }: Pick<GitHubDeps, "db" | "live" | "github">): Promise<void> {
   const app = getApp(db);
   if (!app) return;
-  for (const id of missed(await github.deliveries(app))) await github.redeliver(app, id);
+  for (const id of missed(await github.deliveries(app))) {
+    await github.redeliver(app, id).catch((err: unknown) => console.error("GitHub won't send this again:", err));
+  }
   await meetRepos({ db, live, github });
 }
