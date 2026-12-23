@@ -7,7 +7,7 @@ import { agentRoutes } from "./agents";
 import { authRoutes, listUsers, meRoutes, type AuthDeps, type AuthedEnv, type Viewer } from "./auth";
 import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
-import { githubRoutes, listCode, type GitHubDeps } from "./github";
+import { githubRoutes, listCode, listRepos, type GitHubDeps } from "./github";
 import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
@@ -81,6 +81,7 @@ export function createApp(deps: AppDeps) {
       mailbox: mailUserId && deps.mail.addressOf(mailUserId),
       ...(c.get("support") !== "none" ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
       code: listCode(db),
+      repos: listRepos(db),
       seq: currentSeq(db),
     });
   });

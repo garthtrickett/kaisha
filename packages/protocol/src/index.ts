@@ -117,6 +117,21 @@ export const CodeChange = z.object({
 });
 export type CodeChange = z.infer<typeof CodeChange>;
 
+/** How a repository's main branch is doing. Only for those that have had code for an issue: the team works there. */
+export const CodeRepo = z.object({
+  /** "owner/name" */
+  name: z.string(),
+  version: z.number(),
+  branch: z.string(),
+  /** Its latest commit. */
+  sha: z.string(),
+  title: z.string(),
+  by: z.string(),
+  at: z.number(),
+  checks: CodeChange.shape.checks,
+});
+export type CodeRepo = z.infer<typeof CodeRepo>;
+
 /** What someone hasn't seen in a channel. */
 export const Unread = z.object({ count: z.number(), mentions: z.number() });
 export type Unread = z.infer<typeof Unread>;
@@ -188,7 +203,21 @@ export const CodeInboxItem = z.object({
 });
 export type CodeInboxItem = z.infer<typeof CodeInboxItem>;
 
-export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem, CodeInboxItem]);
+/** A main branch is broken, so nobody can land. Done by itself once it's fixed. */
+export const MainInboxItem = z.object({
+  ...inboxItem,
+  cause: z.object({
+    kind: z.literal("main"),
+    repo: z.string(),
+    /** The commit that came in last, and whose it is. */
+    title: z.string(),
+    by: z.string(),
+    url: z.string(),
+  }),
+});
+export type MainInboxItem = z.infer<typeof MainInboxItem>;
+
+export const InboxItem = z.union([TeamInboxItem, EmailInboxItem, SupportInboxItem, CodeInboxItem, MainInboxItem]);
 export type InboxItem = z.infer<typeof InboxItem>;
 
 export const MailAddress = z.object({ name: z.string(), address: z.string() });
@@ -483,6 +512,7 @@ export const Snapshot = z.object({
   contacts: z.array(Contact).default([]),
   conversations: z.array(Conversation).default([]),
   code: z.array(CodeChange).default([]),
+  repos: z.array(CodeRepo).default([]),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -514,6 +544,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("conversation.saved"), conversation: Conversation }),
   z.object({ type: z.literal("support.message"), message: SupportMessage }),
   z.object({ type: z.literal("code.saved"), change: CodeChange }),
+  z.object({ type: z.literal("repo.saved"), repo: CodeRepo }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 

@@ -2,7 +2,7 @@
 import { createSign } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db";
-import { CheckRun } from "./rules";
+import { CheckRun, firstLine } from "./rules";
 
 const API = "https://api.github.com";
 const SETTING = "github_app";
@@ -94,6 +94,16 @@ export function createGitHub(fetchImpl: typeof fetch) {
       const inPath = (branch: string) => branch.split("/").map(encodeURIComponent).join("/");
       return {
         mainBranch: async () => (await at("", z.object({ default_branch: z.string() }))).default_branch,
+        /** A branch's or commit's own details. */
+        commit: async (ref: string) => {
+          const Commit = z.object({
+            sha: z.string(),
+            commit: z.object({ message: z.string(), author: z.object({ name: z.string() }), committer: z.object({ date: z.string() }) }),
+            author: z.object({ login: z.string() }).nullable(),
+          });
+          const { sha, commit, author } = await at(`/commits/${inPath(ref)}`, Commit);
+          return { sha, title: firstLine(commit.message), by: author?.login ?? commit.author.name, at: Date.parse(commit.committer.date) };
+        },
         /** `ref` is a commit, or "heads/<branch>". */
         checkRuns: async (ref: string) => (await at(`/commits/${inPath(ref)}/check-runs?per_page=100`, z.object({ check_runs: z.array(CheckRun) }))).check_runs,
         head: async (branch: string) => (await at(`/git/ref/heads/${inPath(branch)}`, z.object({ object: z.object({ sha: z.string() }) }))).object.sha,

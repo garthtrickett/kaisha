@@ -22,6 +22,9 @@ async function world() {
     "GET /app/installations": [{ id: 5 }],
     "POST /app/installations/5/access_tokens": { token: "t", expires_at: "2999-01-01T00:00:00Z" },
     "GET /repos/acme/app/installation": { id: 5 },
+    "GET /repos/acme/app": { default_branch: "main" },
+    "GET /repos/acme/app/commits/main": { sha: "m0", commit: { message: "Before\n\nMore", author: { name: "Al" }, committer: { date: "1970-01-01T00:00:00Z" } }, author: null },
+    "GET /repos/acme/app/commits/heads/main/check-runs": { check_runs: [{ status: "completed", conclusion: "success" }] },
     "GET /installation/repositories": { repositories: [{ full_name: "acme/app", private: true }] },
   };
   const fetchGitHub = (async (url: string, init: RequestInit) => {
@@ -195,15 +198,14 @@ describe("test results", () => {
     const { push, checks, code, asked } = await world();
     await push("kai-1", [{ id: "a1", message: "Try" }]);
     await push("main", [{ id: "a1", message: "Try" }, { id: "m1", message: "Merge" }]);
-    const before = asked.length;
     await checks("zz", ["completed", "failure"]);
-    expect(asked).toHaveLength(before);
+    expect(asked.join()).not.toContain("/commits/zz/");
     await checks("m1", ["completed", "failure"]);
     expect(await code()).toMatchObject([{ state: "landed", checks: "failed" }]);
   });
 
   it("are asked for again when they didn't arrive", async () => {
-    const { db, answers, asked, fetchGitHub } = await world();
+    const { db, live, answers, asked, fetchGitHub } = await world();
     const delivery = (id: number, guid: string, status_code: number, event = "push") => ({ id, guid, event, status_code, delivered_at: "" });
     answers["GET /app/hook/deliveries"] = [
       delivery(9, "retried", 200),
@@ -214,8 +216,43 @@ describe("test results", () => {
       ...[4, 3, 2, 1].map((id) => delivery(id, "hopeless", 500)),
     ];
     for (const id of [6, 8]) answers[`POST /app/hook/deliveries/${id}/attempts`] = {};
-    await catchUp({ db, github: createGitHub(fetchGitHub) });
+    await catchUp({ db, live, github: createGitHub(fetchGitHub) });
     expect(asked.filter((a) => a.endsWith("/attempts"))).toEqual(["POST /app/hook/deliveries/6/attempts", "POST /app/hook/deliveries/8/attempts"]);
+  });
+});
+
+describe("the main branch", () => {
+  it("tells everyone when it breaks, until it's fixed", async () => {
+    const { push, checks, snapshot, login, call, alice, notified } = await world();
+    const bob = await login("bob");
+    await call(alice, "/api/agents", { name: "helper" });
+    await push("main", [{ id: "m1", message: "KAI-1: oops" }]);
+    await checks("m1", ["completed", "failure"]);
+    for (const cookie of [alice, bob]) {
+      expect((await snapshot(cookie)).inbox.items).toMatchObject([{ state: "unread", cause: { kind: "main", repo: "acme/app", title: "KAI-1: oops", by: "al" } }]);
+    }
+    expect(notified).toMatchObject([{ to: { length: 2 }, notification: { title: "main is broken in acme/app" } }]);
+
+    await push("main", [{ id: "m2", message: "Put it back" }]); // about no issue, but it still counts
+    expect((await snapshot()).repos).toMatchObject([{ name: "acme/app", branch: "main", sha: "m2", checks: "none" }]);
+    await checks("m2", ["completed", "success"]);
+    expect((await snapshot(bob)).inbox.items).toEqual([]);
+    expect((await snapshot()).repos).toMatchObject([{ checks: "passed" }]);
+  });
+
+  it("stays out of sight in repositories the team doesn't use", async () => {
+    const { push, checks, snapshot, asked } = await world();
+    const before = asked.length;
+    await push("main", [{ id: "m1", message: "Something private" }]);
+    await checks("m1", ["completed", "failure"]);
+    expect(await snapshot()).toMatchObject({ repos: [], code: [], inbox: { items: [] } });
+    expect(asked).toHaveLength(before);
+  });
+
+  it("is looked up as soon as the team starts using a repository", async () => {
+    const { push, snapshot } = await world();
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    await expect.poll(async () => (await snapshot()).repos).toMatchObject([{ sha: "m0", title: "Before", by: "Al", checks: "passed" }]);
   });
 });
 
@@ -231,7 +268,6 @@ describe("landing", () => {
       answers[`GET /repos/acme/app/compare/main...${sha}`] = { ahead_by: how.ahead ?? 1, behind_by: how.behind ?? 0 };
       answers[`GET /repos/acme/app/commits/${sha}/check-runs`] = how.runs ?? runs();
     };
-    answers["GET /repos/acme/app"] = { default_branch: "main" };
     answers["GET /repos/acme/app/commits/heads/main/check-runs"] = mainTested ? runs("success") : runs();
     answers["POST /repos/acme/app/merges"] = { sha: "m1" };
     answers["DELETE /repos/acme/app/git/refs/heads/kai-1"] = {};
