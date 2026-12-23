@@ -1,18 +1,11 @@
 import type { Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
-import { authRoutes, listUsers, requireUser, type AuthedEnv } from "./auth";
+import { authRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
 import { chatRoutes, listChannels } from "./chat";
-import type { Db } from "./db";
 import { HttpError } from "./http";
-import { currentSeq, type Broadcaster } from "./sync";
+import { currentSeq } from "./sync";
 
-export interface AppDeps {
-  db: Db;
-  live: Broadcaster;
-  /** Name-only sign-in. Development and early dogfooding only. */
-  devLogin: boolean;
-  secureCookies: boolean;
-}
+export type AppDeps = AuthDeps;
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -28,7 +21,7 @@ export function createApp(deps: AppDeps) {
   app.route("/api/auth", authRoutes(deps));
 
   app.use("/api/*", requireUser(db));
-  app.get("/api/me", (c) => c.json({ user: c.get("user") }));
+  app.route("/api/me", meRoutes(deps));
   app.get("/api/snapshot", (c) =>
     c.json<Snapshot>({
       me: c.get("user"),

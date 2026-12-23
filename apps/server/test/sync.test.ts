@@ -35,7 +35,9 @@ describe("live sync over WebSocket", () => {
       port: 0,
       host: "127.0.0.1",
       devLogin: true,
-      secureCookies: false,
+      appUrl: "http://kaisha.test",
+      allowedEmails: [],
+      sendMail: async () => {},
     });
     server = started.server;
     const base = `127.0.0.1:${started.port}`;

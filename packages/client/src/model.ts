@@ -176,7 +176,12 @@ export function present(state: State, p: Proposal): State {
 function applyEvent(state: State, event: ServerEvent): State {
   switch (event.type) {
     case "user.joined":
-      return { ...state, users: { ...state.users, [event.user.id]: event.user } };
+    case "user.updated":
+      return {
+        ...state,
+        me: event.user.id === state.me?.id ? event.user : state.me,
+        users: { ...state.users, [event.user.id]: event.user },
+      };
     case "channel.created":
       return { ...state, channels: { ...state.channels, [event.channel.id]: event.channel } };
     case "message.created":

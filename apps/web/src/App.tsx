@@ -16,9 +16,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { ConfirmSignIn, SignIn, signInToken } from "./SignIn";
+import { useHash } from "./useHash";
 import { useSelector } from "./useSelector";
 
 type ClientProp = { client: KaishaClient };
@@ -26,34 +27,11 @@ type ClientProp = { client: KaishaClient };
 export function App({ client }: ClientProp) {
   const status = useSelector(client, (s) => s.status);
   const signedIn = useSelector(client, (s) => s.me !== null);
+  const token = signInToken(useHash());
+  if (token) return <ConfirmSignIn client={client} token={token} />;
   if (status === "loading") return <div className="center muted">Loading…</div>;
-  if (status === "signed-out" || !signedIn) return <Login client={client} />;
+  if (status === "signed-out" || !signedIn) return <SignIn client={client} />;
   return <Workspace client={client} />;
-}
-
-function Login({ client }: ClientProp) {
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await client.devLogin(name);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-  return (
-    <div className="center">
-      <form className="login" onSubmit={submit}>
-        <h1>Kaisha</h1>
-        <p className="muted">Development sign-in: pick a name.</p>
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
-        <button disabled={!name.trim()}>Sign in</button>
-        {error && <p className="error">{error}</p>}
-      </form>
-    </div>
-  );
 }
 
 function channelFromHash(): string | null {

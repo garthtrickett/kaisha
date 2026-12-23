@@ -46,9 +46,24 @@ export const ChannelName = z
     "Channel names use lowercase letters, numbers, - and _ (max 80)",
   );
 
-export const DevLoginRequest = z.object({
-  name: z.string().trim().min(1).max(80),
-});
+/** Names double as @mention handles, so they contain no spaces. */
+export const UserName = z
+  .string()
+  .trim()
+  .regex(
+    /^[\p{L}\p{N}]([\p{L}\p{N}._-]{0,38}[\p{L}\p{N}])?$/u,
+    "Names use letters, numbers, . - and _ with no spaces (max 40)",
+  );
+
+export const DevLoginRequest = z.object({ name: UserName });
+
+export const LinkRequest = z.object({ email: z.string().trim().toLowerCase().max(254).pipe(z.email("Enter a valid email address")) });
+
+export const VerifyLinkRequest = z.object({ token: z.string().min(1).max(200) });
+
+export const RenameRequest = z.object({ name: UserName });
+
+export type AuthConfig = { devLogin: boolean };
 
 export const CreateChannelRequest = z.object({ name: ChannelName });
 
@@ -79,6 +94,7 @@ export type MessagePage = z.infer<typeof MessagePage>;
 
 export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user.joined"), user: User }),
+  z.object({ type: z.literal("user.updated"), user: User }),
   z.object({ type: z.literal("channel.created"), channel: Channel }),
   z.object({ type: z.literal("message.created"), message: Message }),
 ]);

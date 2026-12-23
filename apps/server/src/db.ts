@@ -39,6 +39,15 @@ const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  `
+  ALTER TABLE users ADD COLUMN email TEXT COLLATE NOCASE;
+  CREATE UNIQUE INDEX users_email ON users(email) WHERE email IS NOT NULL;
+  CREATE TABLE login_links (
+    token_hash TEXT PRIMARY KEY,
+    email TEXT NOT NULL COLLATE NOCASE,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

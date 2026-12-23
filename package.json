@@ -8,7 +8,8 @@
     "build": "npm run build -w @kaisha/web",
     "start": "npm start -w @kaisha/server",
     "test": "vitest run",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/client && tsc -p apps/server && tsc -p apps/web"
+    "typecheck": "concurrently -g \"tsc -p packages/protocol\" \"tsc -p packages/client\" \"tsc -p apps/server\" \"tsc -p apps/web\"",
+    "check": "concurrently -g -n types,test,build \"npm run typecheck\" \"npm test\" \"npm run build\""
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

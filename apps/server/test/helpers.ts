@@ -3,16 +3,20 @@ import { expect } from "vitest";
 import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
+import type { Mail } from "../src/mail";
 
-export function setup(opts: { devLogin?: boolean } = {}) {
+export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
+  const mail: Mail[] = [];
   const app = createApp({
     db,
     live: { broadcast: (f) => frames.push(f) },
     devLogin: opts.devLogin ?? true,
-    secureCookies: false,
+    appUrl: "http://kaisha.test",
+    allowedEmails: opts.allowedEmails ?? [],
+    sendMail: async (m) => void mail.push(m),
   });
 
   async function login(name = "alice"): Promise<string> {
@@ -42,5 +46,5 @@ export function setup(opts: { devLogin?: boolean } = {}) {
   const send = (cookie: string, channelId: string, body: string, parentId?: string) =>
     call(cookie, `/api/channels/${channelId}/messages`, { body, parentId, clientId: `c${n++}` });
 
-  return { db, app, frames, login, call, general, send };
+  return { db, app, frames, mail, login, call, general, send };
 }

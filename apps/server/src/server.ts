@@ -6,18 +6,14 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { SESSION_COOKIE } from "@kaisha/protocol";
 import { WebSocketServer } from "ws";
-import { createApp } from "./app";
-import { userForToken } from "./auth";
+import { createApp, type AppDeps } from "./app";
+import { revokeDisallowedSessions, userForToken } from "./auth";
 import { ensureDefaultChannel } from "./chat";
-import type { Db } from "./db";
 import { Hub } from "./sync";
 
-export interface ServerOptions {
-  db: Db;
+export interface ServerOptions extends Omit<AppDeps, "live"> {
   port: number;
   host: string;
-  devLogin: boolean;
-  secureCookies: boolean;
   /** Built web app to serve, if present. */
   webDist?: string;
 }
@@ -50,9 +46,10 @@ function parseAfter(raw: string | null): number | null {
 export function startServer(opts: ServerOptions): Promise<{ server: Server; port: number }> {
   const { db } = opts;
   ensureDefaultChannel(db);
+  revokeDisallowedSessions(db, opts.allowedEmails, opts.devLogin);
 
   const hub = new Hub();
-  const app = createApp({ db, live: hub, devLogin: opts.devLogin, secureCookies: opts.secureCookies });
+  const app = createApp({ ...opts, live: hub });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     const root = relative(process.cwd(), opts.webDist);

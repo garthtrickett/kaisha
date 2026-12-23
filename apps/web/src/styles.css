@@ -36,7 +36,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .login input {
   padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
 }
-.login button {
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.login .dev { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 6px; }
+.login .dev p { margin: 0; }
+.login button:not(.link) {
   padding: 8px; border: 0; border-radius: 6px; background: var(--accent); color: white; cursor: pointer;
 }
 .login button:disabled { opacity: 0.5; cursor: default; }

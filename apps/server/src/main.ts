@@ -1,7 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseAllowed } from "./auth";
 import { openDb } from "./db";
+import { createMailer } from "./mail";
 import { startServer } from "./server";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -9,12 +11,22 @@ const dbPath = resolve(process.env.KAISHA_DB ?? resolve(here, "../../../data/kai
 mkdirSync(dirname(dbPath), { recursive: true });
 
 const host = process.env.HOST ?? "127.0.0.1";
+const devLogin = process.env.KAISHA_DEV_LOGIN === "1";
+const allowedEmails = parseAllowed(process.env.KAISHA_ALLOWED_EMAILS);
+const appUrl = (process.env.KAISHA_URL ?? "http://localhost:5173").replace(/\/+$/, "");
+
+if (!allowedEmails.length && !devLogin) {
+  console.warn("Nobody can sign in: set KAISHA_ALLOWED_EMAILS, e.g. jo@example.com,@example.org");
+}
+
 const { port } = await startServer({
   db: openDb(dbPath),
   port: Number(process.env.PORT ?? 8787),
   host,
-  devLogin: process.env.KAISHA_DEV_LOGIN === "1",
-  secureCookies: process.env.KAISHA_SECURE_COOKIES === "1",
+  appUrl,
+  allowedEmails,
+  devLogin,
+  sendMail: createMailer(process.env.KAISHA_SMTP_URL, process.env.KAISHA_MAIL_FROM ?? "Kaisha <kaisha@localhost>"),
   webDist: resolve(here, "../../web/dist"),
 });
 console.log(`kaisha server on http://${host}:${port} (db: ${dbPath})`);

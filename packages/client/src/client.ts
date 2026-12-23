@@ -5,6 +5,7 @@
  */
 import {
   SyncFrame,
+  type AuthConfig,
   type Channel,
   type Message,
   type MessagePage,
@@ -155,6 +156,26 @@ export class KaishaClient {
   async devLogin(name: string): Promise<void> {
     await this.api("/api/auth/dev-login", { method: "POST", body: { name } });
     await this.start();
+  }
+
+  authConfig(): Promise<AuthConfig> {
+    return this.api<AuthConfig>("/api/auth/config");
+  }
+
+  /** Emails a sign-in link, if the address belongs to the team. */
+  async requestLink(email: string): Promise<void> {
+    await this.api("/api/auth/link", { method: "POST", body: { email } });
+  }
+
+  async verifyLink(token: string): Promise<void> {
+    await this.api("/api/auth/verify", { method: "POST", body: { token } });
+    this.stop(); // the link may belong to a different account than the current session
+    this.present({ type: "signed-out" });
+    await this.start();
+  }
+
+  async rename(name: string): Promise<void> {
+    await this.api("/api/me", { method: "POST", body: { name } });
   }
 
   async logout(): Promise<void> {
