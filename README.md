@@ -48,6 +48,8 @@ KAISHA_AGENT_KNOWLEDGE=./knowledge.md \
 npm start -w @kaisha/agent
 ```
 
+An ordinary Claude Code sign-in runs out. For an agent that stays on, run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`.
+
 `KAISHA_AGENT_KNOWLEDGE` is what it should know about your product. `KAISHA_AGENT_MODEL` defaults to `sonnet`, and `KAISHA_AGENT_MAX_PER_HOUR` to `30`.
 
 ## Run it for a team

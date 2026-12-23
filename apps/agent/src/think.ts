@@ -21,7 +21,12 @@ export function claudeCode(model: string): Think {
         timeout: TIMEOUT_MS,
         killSignal: "SIGKILL",
         // Kaisha's key stays out of reach.
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY },
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN, // from `claude setup-token`; an ordinary sign-in runs out
+          ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+        },
       });
       let out = "";
       let err = "";
