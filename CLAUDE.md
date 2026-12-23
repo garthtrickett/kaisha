@@ -148,7 +148,7 @@ the transcript, which is what agents read and search finds (`describeFile`, `wor
 browser (a Trusted Web Activity). So it's signed in like the browser, gets the same push
 notifications, and changes with every deploy. Only touch it for what a web page can't do.
 
-- Landing a change to it builds `kaisha.apk` and puts it on the `android-apk` release. The site
+- Landing a change to it builds `kaisha.apk`, opens it on an emulator, and puts it on the `android-apk` release. The site
   sees which version it's in (`apps/web/src/android.ts`) and offers the newer one, which
   `UpdateActivity` downloads and hands to Android.
 - **It must always be signed with the same key**, in `~/.config/kaisha/android` and the
