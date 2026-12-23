@@ -52,6 +52,7 @@ public class UpdateActivity extends Activity {
         status = new TextView(this);
         status.setTextSize(18);
         status.setGravity(Gravity.CENTER);
+        status.setPadding(0, 0, 0, gap);
         button = new Button(this);
         button.setText(R.string.update_button);
         button.setOnClickListener(view -> update());
