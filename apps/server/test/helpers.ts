@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SyncFrame } from "@kaisha/protocol";
 import { expect, onTestFinished } from "vitest";
+import type { Alarm } from "../src/alerts";
 import { createApp } from "../src/app";
 import { ensureDefaultChannel } from "../src/chat";
 import { openDb, type Db } from "../src/db";
@@ -27,7 +28,7 @@ export const noTools: MediaTools = {
   shrink: async () => Buffer.from("small"),
 };
 
-export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools } = {}) {
+export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools; alarm?: Alarm } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
@@ -61,6 +62,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; gith
     mail: mailGateway,
     github: createGitHub(opts.github ?? (async () => new Response("{}", { status: 404 }))),
     media: opts.media ?? null,
+    alarm: opts.alarm ?? null,
     filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",

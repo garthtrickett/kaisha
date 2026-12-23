@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: auth, agents, chat, email, files, github, issues, inbox, support, push, sync
+apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/android        the Android app: a shell around the web app
 apps/web            React UI that renders from the client's state, and the customers' support page
@@ -104,6 +104,12 @@ The inbox holds one item per conversation, thread, mention or issue. Whoever
 gets a notification gets an item: slices call `deliver` in the transaction that
 writes the activity. An item's `at` identifies what the user had seen, so
 marking it done never hides something newer.
+
+## Alerts
+
+`alerts.ts` rings one person's phone, like an alarm, for new messages in the channels and chats
+they switch on. `KAISHA_ALARM_COMMAND` is what rings and `KAISHA_ALARM_EMAIL` is whose phone it
+is; nobody else sees the switch. It waits 10 seconds and stays quiet if the message was read.
 
 ## Email
 

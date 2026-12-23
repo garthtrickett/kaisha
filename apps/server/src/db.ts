@@ -374,6 +374,16 @@ const MIGRATIONS: readonly string[] = [
     DELETE FROM transcript_search WHERE file_id = old.id;
   END;
   `,
+  `
+  -- Channels whose messages ring someone's phone, and the message it last rang for.
+  CREATE TABLE alerts (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    channel_id TEXT NOT NULL REFERENCES channels(id),
+    rung_id TEXT,
+    rung_at INTEGER,
+    PRIMARY KEY (user_id, channel_id)
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

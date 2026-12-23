@@ -1,10 +1,10 @@
 import type { Message, Snapshot } from "@kaisha/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { KaishaClient } from "../src/client";
-import { selectSupportMessages, selectTimeline } from "../src/model";
+import { selectAlert, selectSupportMessages, selectTimeline } from "../src/model";
 
 const me = { id: "me", name: "me", createdAt: 0, agentOf: null, removed: false };
-const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], code: [], repos: [], seq: 0 };
+const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], code: [], repos: [], alerts: null, seq: 0 };
 
 const msg = (id: string, over: Partial<Message> = {}): Message => ({
   id,
@@ -283,5 +283,29 @@ describe("KaishaClient", () => {
     expect(sent[1]).toEqual(sent[0]);
     expect(selectSupportMessages(c.getState(), "s1")).toMatchObject([{ id: "m1", body: "Hi" }]);
     expect(c.getState().outbox).toEqual([]);
+  });
+
+  it("switches an alert at once, and back if the server refuses", async () => {
+    let refuse = false;
+    const c = client({
+      "GET /api/snapshot": () => json({ ...snapshot, alerts: [] }),
+      "PUT /api/alerts/c1": () => json({ alerts: ["c1"] }),
+      "DELETE /api/alerts/c1": () => (refuse ? json({ error: "No" }, 403) : json({ alerts: [] })),
+    });
+    expect(selectAlert(c.getState(), "c1")).toBeNull();
+    await online(c);
+    expect(selectAlert(c.getState(), "c1")).toBe(false);
+    c.setAlert("c1", true);
+    expect(selectAlert(c.getState(), "c1")).toBe(true);
+    await tick();
+    expect(c.getState()).toMatchObject({ alerts: ["c1"], changes: [] });
+    refuse = true;
+    c.setAlert("c1", false);
+    expect(selectAlert(c.getState(), "c1")).toBe(false);
+    await tick();
+    expect(selectAlert(c.getState(), "c1")).toBe(true);
+    // Switched on another device.
+    FakeSocket.last!.onmessage!({ data: JSON.stringify({ type: "event", seq: 99, event: { type: "alerts.changed", channelIds: ["c2"] } }) });
+    expect([selectAlert(c.getState(), "c1"), selectAlert(c.getState(), "c2")]).toEqual([false, true]);
   });
 });

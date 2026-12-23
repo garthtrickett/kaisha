@@ -140,6 +140,11 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
         body: SendMessageRequest,
       },
       { route: "POST /api/channels/:id/read", about: "Marks a channel read. No body." },
+      {
+        route: "PUT /api/alerts/:channelId",
+        about: "Rings your phone, or your person's, for new messages in a channel or direct conversation that stay unread for 10 seconds. Only for whoever's phone this Kaisha can ring: for them the snapshot's `alerts` lists the channels, and for others it's null.",
+      },
+      { route: "DELETE /api/alerts/:channelId", about: "Stops that." },
       { route: "GET /api/messages/:id", about: "One message." },
       { route: "PATCH /api/messages/:id", about: "Edits your own message.", body: EditMessageRequest },
       { route: "DELETE /api/messages/:id", about: "Deletes your own message for good." },

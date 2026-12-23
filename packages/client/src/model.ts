@@ -54,7 +54,8 @@ export type Change =
   | Readonly<{ kind: "update-conversation"; conversationId: string; status: ConversationStatus }>
   | Readonly<{ kind: "discard-draft"; conversationId: string }>
   /** `at` is the activity the user had seen; anything newer cancels the change. */
-  | Readonly<{ kind: "update-inbox"; itemId: string; at: number; state: InboxState }>;
+  | Readonly<{ kind: "update-inbox"; itemId: string; at: number; state: InboxState }>
+  | Readonly<{ kind: "set-alert"; channelId: string; on: boolean }>;
 
 export type PendingChange = Readonly<{ id: string; change: Change; state: "queued" | "sending" }>;
 
@@ -103,6 +104,8 @@ export type State = Readonly<{
   /** Laid over confirmed data by the selectors, oldest first. */
   changes: readonly PendingChange[];
   unread: Readonly<Record<string, Unread>>;
+  /** The channels that ring the user's phone, or null if theirs can't be rung. */
+  alerts: readonly string[] | null;
   /** The channel, conversation or issue discussion on screen. */
   activeChannelId: string | null;
   openThreadId: string | null;
@@ -141,6 +144,7 @@ export const initialState: State = {
   outbox: [],
   changes: [],
   unread: {},
+  alerts: null,
   activeChannelId: null,
   openThreadId: null,
   targetId: null,
@@ -189,7 +193,7 @@ export type Proposal =
   | { type: "change.settled"; id: string; result: Confirmed | null };
 
 /** The new version of whatever a change was made to. */
-export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem } | { conversation: Conversation };
+export type Confirmed = { message: Message } | { issue: Issue } | { item: InboxItem } | { conversation: Conversation } | { alerts: readonly string[] };
 
 export function present(state: State, p: Proposal): State {
   switch (p.type) {
@@ -208,6 +212,7 @@ export function present(state: State, p: Proposal): State {
         channels: byId(p.snapshot.channels),
         issues: byId(p.snapshot.issues),
         unread: p.snapshot.unread,
+        alerts: p.snapshot.alerts,
         inbox: byId(p.snapshot.inbox.items),
         mailbox: p.snapshot.mailbox,
         code: byId(p.snapshot.code),
@@ -354,6 +359,7 @@ export function present(state: State, p: Proposal): State {
     case "change.settled": {
       const settled = { ...state, changes: state.changes.filter((c) => c.id !== p.id) };
       if (!p.result) return settled;
+      if ("alerts" in p.result) return { ...settled, alerts: p.result.alerts };
       if ("message" in p.result) return acceptMessage(settled, p.result.message);
       if ("conversation" in p.result) return acceptConversation(settled, p.result.conversation);
       return "issue" in p.result ? acceptIssue(settled, p.result.issue) : acceptItem(settled, p.result.item);
@@ -378,6 +384,8 @@ function applyEvent(state: State, event: ServerEvent): State {
       return acceptMessage(state, event.message);
     case "channel.read":
       return markRead(state, event.channelId);
+    case "alerts.changed":
+      return { ...state, alerts: event.channelIds };
     case "issue.created":
     case "issue.updated":
       return acceptIssue(state, event.issue);
@@ -520,6 +528,7 @@ function applyToMessage(m: Message, change: Change, myId: string): Message {
     case "update-conversation":
     case "discard-draft":
     case "update-inbox":
+    case "set-alert":
       return m;
   }
 }
@@ -551,6 +560,11 @@ function viewItem(s: State, item: InboxItem): InboxItem {
     item,
   );
 }
+
+/** Whether a channel rings the user's phone, or null if theirs can't be rung. */
+export const selectAlert = (s: State, channelId: string): boolean | null =>
+  s.alerts &&
+  s.changes.reduce((on, { change: c }) => (c.kind === "set-alert" && c.channelId === channelId ? c.on : on), s.alerts.includes(channelId));
 
 export type TimelineItem = Message | PendingMessage;
 

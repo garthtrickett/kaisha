@@ -18,7 +18,7 @@ import { attachFiles, removeFromDisk, unattachable } from "../files";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
 import { deliver } from "../inbox";
-import type { Notify } from "../push";
+import type { Notification, Notify } from "../push";
 import { recordEvent, type Broadcaster } from "../sync";
 import {
   changeMessage,
@@ -50,9 +50,11 @@ export interface ChatDeps {
   live: Broadcaster;
   notify: Notify;
   filesDir: string;
+  /** Told of every new message, with who was notified of it. */
+  onMessage: (message: Message, notification: Notification, notified: readonly string[]) => void;
 }
 
-export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
+export function chatRoutes({ db, live, notify, filesDir, onMessage }: ChatDeps) {
   function needChannel(id: string, userId: string): StoredChannel {
     const channel = channelFor(db, id, userId);
     if (!channel) throw new HttpError(404, "Channel not found");
@@ -184,7 +186,9 @@ export function chatRoutes({ db, live, notify, filesDir }: ChatDeps) {
       // The parent's reply count changed; `message` is already stored, so this only announces it.
       if (parentId) changeMessage(db, live, channel, parentId, () => {});
 
-      notify(targets, notificationFor(message, author.name, channel));
+      const notification = notificationFor(message, author.name, channel);
+      notify(targets, notification);
+      onMessage(message, notification, targets);
       return c.json({ message }, 201);
     })
 

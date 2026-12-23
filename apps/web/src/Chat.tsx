@@ -3,6 +3,7 @@ import {
   isPending,
   itemKey,
   selectActiveChannel,
+  selectAlert,
   selectOpenThreadParent,
   selectThread,
   type KaishaClient,
@@ -25,7 +26,8 @@ export function ChannelPane({ client, onMakeIssue }: Props) {
         <a className="back" href="#" aria-label="Back">
           ‹
         </a>
-        {title}
+        <span className="grow">{title}</span>
+        <AlertSwitch client={client} channelId={channel.id} />
       </header>
       <Timeline
         key={channel.id}
@@ -37,6 +39,26 @@ export function ChannelPane({ client, onMakeIssue }: Props) {
       />
       <Composer key={`composer:${channel.id}`} client={client} channelId={channel.id} placeholder={`Message ${title}`} />
     </main>
+  );
+}
+
+/** Makes new messages here ring the user's phone. Only there for someone whose phone can be rung. */
+function AlertSwitch({ client, channelId }: { client: KaishaClient; channelId: string }) {
+  const on = useSelector(client, (s) => selectAlert(s, channelId));
+  if (on === null) return null;
+  return (
+    <button
+      className={`alert-switch ${on ? "on" : ""}`}
+      aria-pressed={on}
+      title={on ? "New messages here ring your phone" : "Ring my phone for new messages here"}
+      onClick={() => client.setAlert(channelId, !on)}
+    >
+      <svg width="14" height="14" viewBox="0 0 16 16" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M3.5 11.5h9c-1-1-1.3-2-1.3-4.5a3.2 3.2 0 0 0-6.4 0c0 2.5-.3 3.5-1.3 4.5z" />
+        <path d="M6.8 13.8h2.4" />
+      </svg>
+      {on ? "Alerts on" : "Alerts off"}
+    </button>
   );
 }
 

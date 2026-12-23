@@ -498,6 +498,7 @@ export const ChannelResponse = z.object({ channel: Channel });
 export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
 export const InboxItemResponse = z.object({ item: InboxItem });
+export const AlertsResponse = z.object({ alerts: z.array(z.string()) });
 export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
 export const SearchResponse = z.object({ messages: z.array(Message), mail: z.array(MailThread).default([]) });
@@ -562,6 +563,8 @@ export const Snapshot = z.object({
   conversations: z.array(Conversation).default([]),
   code: z.array(CodeChange).default([]),
   repos: z.array(CodeRepo).default([]),
+  /** The channels that ring this person's phone, or null if there's no phone to ring. */
+  alerts: z.array(z.string()).nullable().default(null),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -594,6 +597,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("support.message"), message: SupportMessage }),
   z.object({ type: z.literal("code.saved"), change: CodeChange }),
   z.object({ type: z.literal("repo.saved"), repo: CodeRepo }),
+  /** Every channel that rings their phone. Sent only to that person. */
+  z.object({ type: z.literal("alerts.changed"), channelIds: z.array(z.string()) }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 

@@ -4,6 +4,7 @@
  * shell runs whatever `nextActions` asks for.
  */
 import {
+  AlertsResponse,
   AgentResponse,
   AgentsResponse,
   CodeChangeResponse,
@@ -399,6 +400,10 @@ export class KaishaClient {
     this.change({ kind: "update-inbox", itemId: item.id, at: item.at, state });
   }
 
+  setAlert(channelId: string, on: boolean): void {
+    this.change({ kind: "set-alert", channelId, on });
+  }
+
   private change(change: Change): void {
     this.present({ type: "change.queued", id: this.newClientId(), change });
   }
@@ -604,6 +609,8 @@ export class KaishaClient {
         return this.api(`/api/customers/conversations/${enc(change.conversationId)}/draft`, ConversationResponse, { method: "DELETE" });
       case "update-inbox":
         return this.requestInbox(change.itemId, change.at, change.state);
+      case "set-alert":
+        return this.api(`/api/alerts/${enc(change.channelId)}`, AlertsResponse, { method: change.on ? "PUT" : "DELETE" });
     }
   }
 
