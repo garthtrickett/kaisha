@@ -11,7 +11,13 @@ chmod 700 "$home"
 git -C "$app" fetch -q origin main
 git -C "$app" checkout -q --detach origin/main
 cd "$app"
-npm ci --no-audit --no-fund --loglevel=error
+# Installing takes most of the time, and the packages rarely change. The copy is made
+# last, so an install that was cut short is done again.
+installed=node_modules/.installed-lock.json
+if ! cmp -s package-lock.json "$installed"; then
+  npm ci --no-audit --no-fund --loglevel=error
+  cp package-lock.json "$installed"
+fi
 npm run build --silent
 
 cp deploy/kaisha.service deploy/kaisha-backup.service deploy/kaisha-backup.timer "$units/"
