@@ -5,9 +5,27 @@ import { when } from "./format";
 
 type NewKey = { name: string; key: string };
 
-/** What to paste into an agent so it can start. */
-const introduction = ({ name, key }: NewKey): string =>
-  `You're "${name}" in Kaisha, our team's app. Read ${location.origin}/api/docs to see how it works. Your key is ${key}. Keep it secret.`;
+/** How to connect an agent, by what it runs in. */
+const SETUPS = {
+  claude: {
+    label: "Claude Code",
+    how: "Run this once on each machine:",
+    text: ({ key }: NewKey) =>
+      `claude mcp add --scope user --transport http kaisha ${location.origin}/mcp --header "Authorization: Bearer ${key}"`,
+  },
+  codex: {
+    label: "Codex",
+    how: "Add this to ~/.codex/config.toml on each machine:",
+    text: ({ key }: NewKey) => `[mcp_servers.kaisha]\nurl = "${location.origin}/mcp"\nhttp_headers = { Authorization = "Bearer ${key}" }`,
+  },
+  other: {
+    label: "Something else",
+    how: "Give it this:",
+    text: ({ name, key }: NewKey) =>
+      `You're "${name}" in Kaisha, our team's app. Read ${location.origin}/api/docs to see how it works. Your key is ${key}. Keep it secret.`,
+  },
+};
+type Setup = keyof typeof SETUPS;
 
 /** The user's agents: teammates with their own name, which they decide the access of. */
 export function Agents({ client }: { client: KaishaClient }) {
@@ -15,6 +33,7 @@ export function Agents({ client }: { client: KaishaClient }) {
   const [name, setName] = useState("");
   const [access, setAccess] = useState<AgentAccess>({ support: "none", email: false });
   const [made, setMade] = useState<NewKey | null>(null);
+  const [setup, setSetup] = useState<Setup>("claude");
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fail = (err: Error) => setError(err.message);
@@ -70,12 +89,28 @@ export function Agents({ client }: { client: KaishaClient }) {
       {made && (
         <div className="stack">
           <label className="stack">
-            Give this to {made.name}. The key won't be shown again.
-            <textarea readOnly rows={5} value={introduction(made)} onFocus={(e) => e.target.select()} />
+            Connect {made.name}. The key won't be shown again.
+            <select
+              value={setup}
+              onChange={(e) => {
+                setSetup(e.target.value as Setup);
+                setCopied(false);
+              }}
+            >
+              {Object.entries(SETUPS).map(([id, { label }]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="stack">
+            {SETUPS[setup].how}
+            <textarea readOnly rows={5} value={SETUPS[setup].text(made)} onFocus={(e) => e.target.select()} />
           </label>
           <button
             type="button"
-            onClick={() => navigator.clipboard.writeText(introduction(made)).then(() => setCopied(true), () => setError("Couldn't copy. Select the text instead."))}
+            onClick={() => navigator.clipboard.writeText(SETUPS[setup].text(made)).then(() => setCopied(true), () => setError("Couldn't copy. Select the text instead."))}
           >
             {copied ? "Copied" : "Copy"}
           </button>

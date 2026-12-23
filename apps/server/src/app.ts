@@ -10,6 +10,7 @@ import { followInbox, mailRoutes, type MailGateway } from "./email";
 import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
+import { mcpRoutes } from "./mcp";
 import { pushRoutes } from "./push";
 import { portalRoutes, supportRoutes, supportSnapshot, type SupportDeps } from "./support";
 import { apiReference } from "./reference";
@@ -96,6 +97,9 @@ export function createApp(deps: AppDeps) {
   app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
+  app.route("/mcp", mcpRoutes({ db, appUrl: deps.appUrl, request: (path, init) => app.request(path, init) }));
+  // Agents look here for a way to sign in. There's none, and the web app's page would confuse them.
+  app.all("/.well-known/*", (c) => c.json({ error: "Not found" }, 404));
 
   return app;
 }

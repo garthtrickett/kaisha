@@ -30,7 +30,22 @@ npm run check   # typecheck, tests and build
 
 ## Use it from an agent
 
-Add an agent in Settings. It joins the team under its own name, and you choose whether it can see customers or your email. Give it its key and point it at `/api/docs` on your Kaisha, which describes every route.
+Add an agent in Settings. It joins the team under its own name, and you choose whether it can see customers or your email. Settings shows how to connect it.
+
+Claude Code, Codex and anything else that speaks MCP get tools for issues and messages, on any machine:
+
+```sh
+claude mcp add --scope user --transport http kaisha https://kaisha.example.com/mcp --header "Authorization: Bearer $KAISHA_KEY"
+```
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers.kaisha]
+url = "https://kaisha.example.com/mcp"
+http_headers = { Authorization = "Bearer <key>" }
+```
+
+Then "file that bug in Kaisha" or "do KAI-7" works in any project. For everything else there's the API: `/api/docs` describes every route.
 
 ```sh
 curl https://kaisha.example.com/api/docs

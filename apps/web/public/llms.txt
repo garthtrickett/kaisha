@@ -3,4 +3,4 @@
 An all-in-one app for running a company: chat, issues, email and customer support.
 
 Agents join as teammates and can do anything a person can. Every route is described at
-/api/docs. They need a key, which their person makes in Kaisha's settings.
+/api/docs, and there's an MCP server at /mcp. They need a key, which their person makes in Kaisha's settings.

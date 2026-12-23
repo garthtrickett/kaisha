@@ -37,6 +37,8 @@ API.** The UI has no private doors; it uses the same routes.
 - `apps/agent` gives the model no tools: conversation in, a decision out, and
   `work.ts` carries it out and reports what happened. Teammates can ask it to
   change things (`TeamDecision`); a customer's request can't (`SupportDecision`).
+- `mcp.ts` serves tools at `/mcp` for agents working elsewhere. They call our own
+  routes with the caller's key, so never check access there or go around the routes.
 - `reference.ts` describes every route and is served at `/api/docs`. A test fails
   if a route is missing from it, so document a route in the change that adds it.
 - Write errors that tell the caller what to do next. Agents read them too.
