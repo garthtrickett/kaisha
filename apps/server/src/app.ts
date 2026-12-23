@@ -48,7 +48,7 @@ export function createApp(deps: AppDeps) {
   });
 
   const inboxFor = (viewer: Viewer): Inbox => {
-    const items = openItems(db, viewer.user.id).filter((i) => viewer.support || i.cause.kind !== "support");
+    const items = openItems(db, viewer.user.id).filter((i) => viewer.support !== "none" || i.cause.kind !== "support");
     const messageIds = items.flatMap((i) => (i.cause.kind === "message" ? [i.cause.messageId] : []));
     return { items, messages: messagesById(db, messageIds) };
   };
@@ -75,7 +75,7 @@ export function createApp(deps: AppDeps) {
       unread: unreadFor(db, me.id),
       inbox: inboxFor(c.var),
       mailbox: mailUserId && deps.mail.addressOf(mailUserId),
-      ...(c.get("support") ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
+      ...(c.get("support") !== "none" ? supportSnapshot(db) : { companies: [], contacts: [], conversations: [] }),
       seq: currentSeq(db),
     });
   });

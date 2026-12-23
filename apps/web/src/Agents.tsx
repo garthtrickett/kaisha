@@ -13,7 +13,7 @@ const introduction = ({ name, key }: NewKey): string =>
 export function Agents({ client }: { client: KaishaClient }) {
   const [agents, setAgents] = useState<readonly Agent[]>([]);
   const [name, setName] = useState("");
-  const [access, setAccess] = useState<AgentAccess>({ support: false, email: false });
+  const [access, setAccess] = useState<AgentAccess>({ support: "none", email: false });
   const [made, setMade] = useState<NewKey | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +35,7 @@ export function Agents({ client }: { client: KaishaClient }) {
       setAgents((all) => [...all, result.agent]);
       show(result);
       setName("");
-      setAccess({ support: false, email: false });
+      setAccess({ support: "none", email: false });
     }, fail);
   };
   const newKey = (a: Agent) => {
@@ -97,10 +97,15 @@ function AccessChoice({ value, onChange }: { value: AgentAccess; onChange: (to: 
   return (
     <>
       <p className="muted small">Can use chat and issues, and:</p>
-      <label className="row small">
-        <input type="checkbox" checked={value.support} onChange={(e) => onChange({ ...value, support: e.target.checked })} />
-        See customers and answer them
-      </label>
+      <select
+        aria-label="Customers"
+        value={value.support}
+        onChange={(e) => onChange({ ...value, support: e.target.value as AgentAccess["support"] })}
+      >
+        <option value="none">No access to customers</option>
+        <option value="draft">Draft replies to customers, for you to send</option>
+        <option value="answer">Answer customers directly</option>
+      </select>
       <label className="row small">
         <input type="checkbox" checked={value.email} onChange={(e) => onChange({ ...value, email: e.target.checked })} />
         Read and send your email

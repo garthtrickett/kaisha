@@ -2,6 +2,7 @@
 import {
   AddCustomerRequest,
   AnswerRequest,
+  DraftRequest,
   UpdateCompanyRequest,
   UpdateContactRequest,
   UpdateConversationRequest,
@@ -10,9 +11,9 @@ import {
   type Conversation,
   type SupportConfig,
 } from "@kaisha/protocol";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { supportTeam } from "../agents";
-import type { AuthedEnv } from "../auth";
+import { activeUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { HttpError, parseBody } from "../http";
 import { newId } from "../id";
@@ -34,6 +35,7 @@ import {
   saveConversation,
   supportMessageByClientId,
   supportMessages,
+  tellAbout,
 } from "./store";
 
 export interface SupportDeps {
@@ -60,9 +62,17 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
     if (holder && holder.id !== contactId) throw new HttpError(409, `${holder.name} already has that email address`);
   }
 
+  /**
+   * For whatever reaches a customer or decides who they are. An agent that only drafts reads what
+   * customers write, so nothing they can talk it into may have an effect outside the team.
+   */
+  function mustAnswer(c: Context<AuthedEnv>, instead: string): void {
+    if (c.get("support") !== "answer") throw new HttpError(403, `You can only draft for customers. ${instead}`);
+  }
+
   return new Hono<AuthedEnv>()
     .use(async (c, next) => {
-      if (!c.get("support")) {
+      if (c.get("support") === "none") {
         throw new HttpError(403, "You don't have access to customers. Your person can turn it on in Kaisha's settings.");
       }
       await next();
@@ -89,6 +99,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
     })
 
     .patch("/contacts/:id", async (c) => {
+      mustAnswer(c, "Ask a person to change this.");
       const patch = await parseBody(c, UpdateContactRequest);
       const before = need(getContact(db, c.req.param("id")), "Person");
       const contact: Contact = { ...before, ...patch, version: before.version + 1 };
@@ -103,6 +114,7 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
     })
 
     .post("/contacts/:id/invite", async (c) => {
+      mustAnswer(c, "Ask a person to send the invite.");
       const contact = need(getContact(db, c.req.param("id")), "Person");
       if (!contact.canSignIn) throw new HttpError(400, `${contact.name} can't sign in. Turn that on first.`);
       await sendMail({
@@ -132,12 +144,18 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
       const conversation = need(getConversation(db, c.req.param("id")), "Conversation");
       const contact = getContact(db, conversation.contactId)!;
       const isNote = req.kind === "note";
+      if (!isNote) mustAnswer(c, "PUT your reply to this conversation's /draft and a person will send it.");
+      const { draft } = conversation;
+      // Two people pressing Send on the same draft must not answer the customer twice.
+      if (req.fromDraft && !draft) throw new HttpError(409, "Someone already sent or discarded this draft");
       const title = `${me.name} left a note on ${contact.name}'s request`;
       const others = isNote ? supportTeam(db).filter((id) => id !== me.id) : [];
       const { message, recorded } = transaction(db, () => {
-        const added = addSupportMessage(db, conversation, { ...req, authorId: me.id }, { userIds: others, title });
-        // Whoever answers has dealt with it. The customer writing back brings it up again.
-        const finished = isNote ? [] : finishFor(db, [me.id], conversation.id);
+        const { kind, clientId, body, fromDraft } = req;
+        const input = { kind, clientId, body, authorId: me.id, draftedBy: fromDraft ? draft!.authorId : null };
+        const added = addSupportMessage(db, conversation, input, { userIds: others, title });
+        // Whoever answers has dealt with it, and a draft was everyone's to send. The customer writing back brings it up again.
+        const finished = isNote ? [] : finishFor(db, draft ? supportTeam(db) : [me.id], conversation.id);
         return { message: added.message, recorded: [...added.recorded, ...finished] };
       });
       announce(recorded);
@@ -155,11 +173,35 @@ export function supportRoutes({ db, live, notify, sendMail, appUrl, support }: S
       return c.json({ message }, 201);
     })
 
+    .put("/conversations/:id/draft", async (c) => {
+      const { body } = await parseBody(c, DraftRequest);
+      const me = c.get("user");
+      const before = need(getConversation(db, c.req.param("id")), "Conversation");
+      if (before.status === "closed") throw new HttpError(400, "This request is closed. Reopen it first.");
+      const draft = { authorId: me.id, body, createdAt: Date.now() };
+      const conversation: Conversation = { ...before, draft, version: before.version + 1 };
+      const contact = getContact(db, before.contactId)!;
+      const people = activeUsers(db).filter((u) => u.agentOf === null && u.id !== me.id).map((u) => u.id);
+      const title = `Send ${me.name}'s reply to ${contact.name}?`;
+      announce(transaction(db, () => [saveConversation(db, conversation), ...tellAbout(db, before.id, { userIds: people, title }, body)]));
+      notify(people, { title, body: previewOf(body), url: `/#/support/${before.id}`, tag: before.id });
+      return c.json({ conversation });
+    })
+
+    .delete("/conversations/:id/draft", (c) => {
+      const before = need(getConversation(db, c.req.param("id")), "Conversation");
+      if (!before.draft) return c.json({ conversation: before });
+      const conversation: Conversation = { ...before, draft: null, version: before.version + 1 };
+      announce([transaction(db, () => saveConversation(db, conversation))]);
+      return c.json({ conversation });
+    })
+
     .patch("/conversations/:id", async (c) => {
       const { status } = await parseBody(c, UpdateConversationRequest);
       const before = need(getConversation(db, c.req.param("id")), "Conversation");
       if (before.status === status) return c.json({ conversation: before });
-      const conversation: Conversation = { ...before, status, version: before.version + 1 };
+      const draft = status === "closed" ? null : before.draft;
+      const conversation: Conversation = { ...before, status, draft, version: before.version + 1 };
       announce(
         transaction(db, () => [
           saveConversation(db, conversation),

@@ -17,7 +17,7 @@ export function viewerFor(db: Db, authorization: string | undefined, session: st
     return { user, support: access.support, mailUserId: access.email ? user.agentOf : null };
   }
   const user = session ? userForToken(db, session) : null;
-  return user && { user, support: true, mailUserId: user.id };
+  return user && { user, support: "answer", mailUserId: user.id };
 }
 
 export function signedIn(viewer: Viewer | null): Viewer {

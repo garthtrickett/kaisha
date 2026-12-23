@@ -204,7 +204,11 @@ export type Contact = z.infer<typeof Contact>;
 export const ConversationStatus = z.enum(["open", "closed"]);
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 
-/** A customer's support request. Internal notes never show in any of these fields. */
+/** A reply waiting for someone to send, change or discard it. */
+export const Draft = z.object({ authorId: z.string(), body: z.string(), createdAt: z.number() });
+export type Draft = z.infer<typeof Draft>;
+
+/** A customer's support request. Only `draft` is internal; notes never show in any of these fields. */
 export const Conversation = z.object({
   id: z.string(),
   version: z.number(),
@@ -217,6 +221,7 @@ export const Conversation = z.object({
   /** The customer wrote last. */
   waiting: z.boolean(),
   createdAt: z.number(),
+  draft: Draft.nullable().default(null),
 });
 export type Conversation = z.infer<typeof Conversation>;
 
@@ -230,6 +235,8 @@ export const SupportMessage = z.object({
   clientId: z.string(),
   body: z.string(),
   createdAt: z.number(),
+  /** Who wrote the draft this was sent from. */
+  draftedBy: z.string().nullable().default(null),
 });
 export type SupportMessage = z.infer<typeof SupportMessage>;
 
@@ -261,14 +268,14 @@ export const RenameRequest = z.object({ name: UserName });
 
 /** Every agent can use chat and issues. These are what its person can add. */
 export const AgentAccess = z.object({
-  /** Customers and their requests, including answering them. */
-  support: z.boolean(),
+  /** Customers and their requests. `draft` leaves sending to a person; `answer` writes to customers directly. */
+  support: z.enum(["none", "draft", "answer"]),
   /** Its person's own email: reading and sending. */
   email: z.boolean(),
 });
 export type AgentAccess = z.infer<typeof AgentAccess>;
 
-export const CreateAgentRequest = z.object({ name: UserName, access: AgentAccess.default({ support: false, email: false }) });
+export const CreateAgentRequest = z.object({ name: UserName, access: AgentAccess.default({ support: "none", email: false }) });
 export const UpdateAgentRequest = z.object({ access: AgentAccess });
 
 export const CreateChannelRequest = z.object({ name: ChannelName });
@@ -354,7 +361,13 @@ const supportText = {
 };
 /** From a customer: a new request, or more on one they have. */
 export const CustomerMessageRequest = z.object(supportText);
-export const AnswerRequest = z.object({ ...supportText, kind: z.enum(["reply", "note"]) });
+export const AnswerRequest = z.object({
+  ...supportText,
+  kind: z.enum(["reply", "note"]),
+  /** Sends the waiting draft, as it is or changed. Refused if someone already dealt with it. */
+  fromDraft: z.boolean().default(false),
+});
+export const DraftRequest = z.object({ body: supportText.body });
 
 /** A browser's PushSubscription, as JSON. */
 export const PushSubscriptionRequest = z.object({

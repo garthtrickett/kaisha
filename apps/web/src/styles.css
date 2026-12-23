@@ -219,6 +219,8 @@ dialog .mail-form { border: 0; padding: 0; }
 .message.support-note .chip { margin: 0; padding: 0 6px; }
 .answer { flex: none; display: grid; gap: 8px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
 .answer.note textarea { background: var(--for-me); }
+.draft { display: grid; gap: 8px; max-height: 45dvh; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; }
+.draft .row { flex-wrap: wrap; }
 .company { padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .company h2 { font-size: 15px; overflow-wrap: anywhere; }
 .contact { display: flex; align-items: center; gap: 8px; padding-top: 10px; }

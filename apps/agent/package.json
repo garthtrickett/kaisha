@@ -1,0 +1,13 @@
+{
+  "name": "@kaisha/agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@kaisha/protocol": "*",
+    "tsx": "^4.19.0",
+    "zod": "^4.6.7"
+  }
+}

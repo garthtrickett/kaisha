@@ -1,0 +1,19 @@
+# An agent on duty. Uses the Claude Code signed in on this machine.
+[Unit]
+Description=Kaisha agent
+After=kaisha.service
+
+[Service]
+WorkingDirectory=%h/.local/share/kaisha/app/apps/agent
+EnvironmentFile=%h/.config/kaisha/agent/env
+Environment=PATH=%h/.local/bin:/usr/bin:/bin
+Environment=KAISHA_AGENT_KEY_FILE=%h/.config/kaisha/agent-key
+Environment=KAISHA_AGENT_KNOWLEDGE=%h/.config/kaisha/agent/knowledge.md
+ExecStart=%h/.local/bin/node --import tsx src/main.ts
+Restart=always
+RestartSec=5
+MemoryMax=1G
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

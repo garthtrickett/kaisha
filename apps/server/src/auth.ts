@@ -6,6 +6,7 @@ import {
   RenameRequest,
   SESSION_COOKIE,
   VerifyLinkRequest,
+  type AgentAccess,
   type AuthConfig,
   type User,
 } from "@kaisha/protocol";
@@ -21,7 +22,7 @@ import { recordEvent, type Broadcaster } from "./sync";
 export type Viewer = Readonly<{
   user: User;
   /** Customers and their requests. */
-  support: boolean;
+  support: AgentAccess["support"];
   /** Whose email this is about: their own or, for an agent, its person's. */
   mailUserId: string | null;
 }>;

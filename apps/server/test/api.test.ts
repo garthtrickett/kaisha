@@ -1,10 +1,10 @@
-import type { Agent, Inbox, Snapshot } from "@kaisha/protocol";
+import type { Agent, AgentAccess, Inbox, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import { revokeDisallowedSessions } from "../src/auth";
 import { documentedRoutes } from "../src/reference";
 import { setup } from "./helpers";
 
-async function world(access?: { support: boolean; email: boolean }) {
+async function world(access?: AgentAccess) {
   const t = setup();
   const alice = await t.login("alice");
   const made = await (await t.call(alice, "/api/agents", { name: "helper", access })).json();
@@ -27,6 +27,11 @@ async function world(access?: { support: boolean; email: boolean }) {
     return (await (await t.call(cookie, "/api/support/requests", { body: "Help", clientId: "q" })).json()).request.id as string;
   };
   return { ...t, alice, agent, id: agent.user.id, key: made.key as string, api, snapshot, inbox, channel: general, customer };
+}
+
+async function draftWorld() {
+  const w = await world({ support: "draft", email: false });
+  return { ...w, contactId: async () => (await w.snapshot()).contacts[0]!.id };
 }
 
 describe("API reference", () => {
@@ -108,11 +113,27 @@ describe("agents", () => {
   });
 
   it("handle requests with access, and answer as themselves", async () => {
-    const { api, inbox, customer, mail } = await world({ support: true, email: false });
+    const { api, inbox, customer, mail } = await world({ support: "answer", email: false });
     const request = await customer();
     expect((await inbox()).items).toMatchObject([{ cause: { kind: "support", conversationId: request } }]);
     await api(`/api/customers/conversations/${request}/messages`, { kind: "reply", body: "On it", clientId: "r" });
     expect(mail.at(-1)!.text).toContain("helper replied:");
+  });
+
+  it("only draft for customers at the draft level, whatever they're talked into", async () => {
+    const { api, customer, mail, alice, call, contactId } = await draftWorld();
+    const request = await customer();
+    const at = `/api/customers/conversations/${request}`;
+    mail.length = 0;
+    expect((await api(`${at}/messages`, { kind: "reply", body: "Hi", clientId: "1" })).status).toBe(403);
+    expect((await api(`${at}/messages`, { kind: "reply", body: "Hi", clientId: "1", fromDraft: true })).status).toBe(403);
+    expect((await api(`/api/customers/contacts/${await contactId()}/invite`, {})).status).toBe(403);
+    expect((await api(`/api/customers/contacts/${await contactId()}`, { email: "evil@x.test" }, "PATCH")).status).toBe(403);
+    expect((await api(`${at}/messages`, { kind: "note", body: "Looked at it", clientId: "2" })).status).toBe(201);
+    expect((await api(`${at}/draft`, { body: "Try again now" }, "PUT")).status).toBe(200);
+    expect(mail).toEqual([]);
+    const { messages } = await (await call(alice, `${at}/messages`)).json();
+    expect(messages.map((m: { kind: string }) => m.kind)).toEqual(["customer", "note"]);
   });
 
   it("reach their person's email only with access", async () => {
@@ -122,7 +143,7 @@ describe("agents", () => {
     expect((await without.api("/api/mail/send", out)).status).toBe(403);
     expect((await without.snapshot()).mailbox).toBeNull();
     expect(without.emails).toEqual([]);
-    const withIt = await world({ support: false, email: true });
+    const withIt = await world({ support: "none", email: true });
     expect((await withIt.api("/api/mail/threads")).status).toBe(200);
     expect((await withIt.api("/api/mail/send", out)).status).toBe(200);
     expect(withIt.emails).toHaveLength(1);
@@ -131,7 +152,7 @@ describe("agents", () => {
 
   it("can't manage agents, so a leaked key can't give itself more", async () => {
     const { api, id } = await world();
-    const everything = { access: { support: true, email: true } };
+    const everything = { access: { support: "answer", email: true } };
     for (const [path, body, method] of [
       ["/api/agents", undefined, "GET"],
       ["/api/agents", { name: "more", ...everything }, "POST"],
@@ -147,7 +168,7 @@ describe("agents", () => {
     const { login, call, id, api } = await world();
     const bob = await login("bob");
     expect((await (await call(bob, "/api/agents")).json()).agents).toEqual([]);
-    expect((await call(bob, `/api/agents/${id}`, { access: { support: true, email: true } }, "PATCH")).status).toBe(404);
+    expect((await call(bob, `/api/agents/${id}`, { access: { support: "answer", email: true } }, "PATCH")).status).toBe(404);
     expect((await call(bob, `/api/agents/${id}/key`, {})).status).toBe(404);
     expect((await call(bob, `/api/agents/${id}`, undefined, "DELETE")).status).toBe(404);
     expect((await api("/api/me")).status).toBe(200);
@@ -156,9 +177,9 @@ describe("agents", () => {
   it("follow changes to their access at once, and drop live connections", async () => {
     const { alice, call, id, api, customer, disconnected } = await world();
     await customer();
-    await call(alice, `/api/agents/${id}`, { access: { support: true, email: false } }, "PATCH");
+    await call(alice, `/api/agents/${id}`, { access: { support: "answer", email: false } }, "PATCH");
     expect(((await (await api("/api/snapshot")).json()) as Snapshot).conversations).toHaveLength(1);
-    await call(alice, `/api/agents/${id}`, { access: { support: false, email: false } }, "PATCH");
+    await call(alice, `/api/agents/${id}`, { access: { support: "none", email: false } }, "PATCH");
     expect(((await (await api("/api/snapshot")).json()) as Snapshot).conversations).toEqual([]);
     expect(disconnected).toEqual([id, id]);
   });
@@ -171,7 +192,7 @@ describe("agents", () => {
   });
 
   it("are gone once removed, but not what they wrote, and can come back", async () => {
-    const { app, alice, call, login, send, api, id, key, channel, inbox } = await world({ support: true, email: true });
+    const { app, alice, call, login, send, api, id, key, channel, inbox } = await world({ support: "answer", email: true });
     await api(`/api/channels/${channel}/messages`, { body: "I was here", clientId: "1" });
     const waiting = api("/api/inbox?wait=20");
     await call(alice, `/api/agents/${id}`, undefined, "DELETE");
@@ -188,7 +209,7 @@ describe("agents", () => {
     // Its messages were with its owner, so the name stays theirs.
     expect((await call(await login("bob"), "/api/agents", { name: "helper" })).status).toBe(409);
     const back = await (await call(alice, "/api/agents", { name: "helper" })).json();
-    expect(back.agent).toMatchObject({ user: { id, removed: false }, access: { support: false, email: false } });
+    expect(back.agent).toMatchObject({ user: { id, removed: false }, access: { support: "none", email: false } });
     expect((await inbox()).items).toBeUndefined(); // the old key stays dead
     expect((await api("/api/me", undefined, "GET", back.key)).status).toBe(200);
   });

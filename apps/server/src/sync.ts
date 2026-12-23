@@ -24,7 +24,7 @@ export interface Broadcaster {
 
 /** Agents without access to support see no sign of it. */
 export const canSee = (viewer: Pick<Viewer, "support">, event: ServerEvent): boolean => {
-  if (viewer.support) return true;
+  if (viewer.support !== "none") return true;
   switch (event.type) {
     case "company.saved":
     case "contact.saved":

@@ -37,6 +37,19 @@ curl https://kaisha.example.com/api/docs
 curl -H "Authorization: Bearer $KAISHA_KEY" 'https://kaisha.example.com/api/inbox?wait=50'   # waits until something needs it
 ```
 
+### An agent on duty
+
+`apps/agent` keeps one listening. It answers when it's mentioned, messaged or assigned an issue, and drafts replies to customers for a person to send. It uses the Claude Code signed in on that machine, with all its tools off.
+
+```sh
+KAISHA_URL=https://kaisha.example.com \
+KAISHA_AGENT_KEY_FILE=./agent-key \
+KAISHA_AGENT_KNOWLEDGE=./knowledge.md \
+npm start -w @kaisha/agent
+```
+
+`KAISHA_AGENT_KNOWLEDGE` is what it should know about your product. `KAISHA_AGENT_MODEL` defaults to `sonnet`, and `KAISHA_AGENT_MAX_PER_HOUR` to `30`.
+
 ## Run it for a team
 
 ```sh

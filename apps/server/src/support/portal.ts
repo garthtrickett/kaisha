@@ -89,7 +89,7 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
     const userIds = supportTeam(db);
     const title = `${contact.name}, ${getCompany(db, contact.companyId)!.name}`;
     const { recorded } = transaction(db, () =>
-      addSupportMessage(db, conversation, { ...req, kind: "customer", authorId: contact.id }, { userIds, title }),
+      addSupportMessage(db, conversation, { ...req, kind: "customer", authorId: contact.id, draftedBy: null }, { userIds, title }),
     );
     recorded.forEach((r) => live.broadcast(r));
     notify(userIds, { title, body: previewOf(req.body), url: `/#/support/${conversation.id}`, tag: conversation.id });
@@ -182,6 +182,7 @@ export function portalRoutes({ db, live, notify, sendMail, appUrl, support }: Su
             at: now,
             waiting: true,
             createdAt: now,
+            draft: null,
           },
           req,
         );

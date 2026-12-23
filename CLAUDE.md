@@ -12,6 +12,7 @@ Web: React + Vite. npm workspaces:
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
 apps/server         vertical slices: auth, agents, chat, email, issues, inbox, support, push, sync
+apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/web            React UI that renders from the client's state, and the customers' support page
 ```
 
@@ -30,6 +31,11 @@ API.** The UI has no private doors; it uses the same routes.
   and their person's email only if that person allows it. Check
   `c.get("support")` and `c.get("mailUserId")`, and hide what they may not see in
   `canSee` too, since events reach them live.
+- **Nothing reaches a customer from an agent that only drafts.** Agents read what
+  customers write, so assume they can be talked into anything. Guard whatever
+  emails a customer or changes who they are with `mustAnswer`.
+- `apps/agent` gives the model no tools: conversation in, a `Decision` out, and
+  `work.ts` carries it out. Widen `Decision` before ever giving it tools.
 - `reference.ts` describes every route and is served at `/api/docs`. A test fails
   if a route is missing from it, so document a route in the change that adds it.
 - Write errors that tell the caller what to do next. Agents read them too.
@@ -116,8 +122,8 @@ Companies, their people (`contacts`) and their requests (`conversations`) live i
 - **A contact is never a user.** Customers have their own tables, cookie
   (`kaisha_support`) and routes (`/api/support/*`), and no WebSocket. Never let
   that session reach anything else; `support.test.ts` tries every team route.
-- **Notes stay inside.** Nothing about a note may show in a `Conversation` or
-  anything else `portal.ts` returns.
+- **Notes and drafts stay inside.** Nothing about them may show in anything
+  `portal.ts` returns. A `Conversation` holds the draft, so pick its fields.
 - The support page (`apps/web/support`, `src/support`) is a separate build entry
   that talks through its own small `api.ts` and checks for answers every few
   seconds. It must not import the team's app or client.
@@ -129,7 +135,7 @@ Companies, their people (`contacts`) and their requests (`conversations`) live i
 npm install
 npm run dev        # server :8787 (dev login on) + Vite :5173
 npm test           # vitest
-npm run agent -w @kaisha/server -- <email> <name> [support] [email]   # add an agent, print its key
+npm run agent -w @kaisha/server -- <email> <name> [draft|answer] [email]   # add an agent, print its key
 npm run check      # typecheck, tests and build, in parallel
 ```
 

@@ -3,7 +3,7 @@
  * a key instead of a sign-in, and a person it belongs to who decides what it
  * may see. Everything else (mentions, assigning, messages) treats it like anyone.
  */
-import { CreateAgentRequest, UpdateAgentRequest, type Agent, type AgentAccess, type User } from "@kaisha/protocol";
+import { AgentAccess, CreateAgentRequest, UpdateAgentRequest, type Agent, type User } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { activeUsers, getUser, hashToken, userByName, type AuthedEnv } from "./auth";
 import { transaction, type Db } from "./db";
@@ -11,10 +11,12 @@ import { HttpError, parseBody } from "./http";
 import { newId, newToken } from "./id";
 import { recordEvent, type Broadcaster, type Recorded } from "./sync";
 
+const SUPPORT_LEVELS = AgentAccess.shape.support.options;
+
 type AgentRow = { user_id: string; support: number; email: number; last_used_at: number | null };
 const toAgent = (db: Db, r: AgentRow): Agent => ({
   user: getUser(db, r.user_id)!,
-  access: { support: r.support === 1, email: r.email === 1 },
+  access: { support: SUPPORT_LEVELS[r.support] ?? "none", email: r.email === 1 },
   lastUsedAt: r.last_used_at,
 });
 
@@ -28,7 +30,7 @@ export function agentForKey(db: Db, key: string): Agent | null {
 /** Everyone who deals with customers: all people, and the agents that may. */
 export function supportTeam(db: Db): string[] {
   const agents = new Set(
-    (db.prepare("SELECT user_id FROM agents WHERE support = 1").all() as { user_id: string }[]).map((r) => r.user_id),
+    (db.prepare("SELECT user_id FROM agents WHERE support > 0").all() as { user_id: string }[]).map((r) => r.user_id),
   );
   return activeUsers(db)
     .filter((u) => u.agentOf === null || agents.has(u.id))
@@ -46,7 +48,7 @@ function agentsOf(db: Db, ownerId: string): Agent[] {
 }
 
 function saveAccess(db: Db, id: string, { support, email }: AgentAccess): void {
-  db.prepare("UPDATE agents SET support = ?, email = ? WHERE user_id = ?").run(support ? 1 : 0, email ? 1 : 0, id);
+  db.prepare("UPDATE agents SET support = ?, email = ? WHERE user_id = ?").run(SUPPORT_LEVELS.indexOf(support), email ? 1 : 0, id);
 }
 
 /** Whatever used the old key stops working. */

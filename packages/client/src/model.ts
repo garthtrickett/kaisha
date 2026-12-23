@@ -41,7 +41,7 @@ export type PendingMessage = Pending &
   Readonly<{ channelId: string; parentId: string | null; attachments: readonly Attachment[] }>;
 
 /** The same for an answer to a customer, or a note about them. */
-export type PendingAnswer = Pending & Readonly<{ conversationId: string; kind: "reply" | "note" }>;
+export type PendingAnswer = Pending & Readonly<{ conversationId: string; kind: "reply" | "note"; fromDraft: boolean }>;
 
 /** A change to something that already exists, shown before the server confirms it. */
 export type Change =
@@ -50,6 +50,7 @@ export type Change =
   | Readonly<{ kind: "react"; messageId: string; emoji: string; on: boolean }>
   | Readonly<{ kind: "update-issue"; issueId: string; patch: IssuePatch }>
   | Readonly<{ kind: "update-conversation"; conversationId: string; status: ConversationStatus }>
+  | Readonly<{ kind: "discard-draft"; conversationId: string }>
   /** `at` is the activity the user had seen; anything newer cancels the change. */
   | Readonly<{ kind: "update-inbox"; itemId: string; at: number; state: InboxState }>;
 
@@ -496,6 +497,7 @@ function applyToMessage(m: Message, change: Change, myId: string): Message {
       return { ...m, reactions: withReaction(m.reactions, change.emoji, myId, change.on) };
     case "update-issue":
     case "update-conversation":
+    case "discard-draft":
     case "update-inbox":
       return m;
   }
@@ -642,10 +644,13 @@ export const selectWaiting = (s: State): number =>
   selectConversations(s).filter((c) => c.waiting && c.status === "open").length;
 
 function viewConversation(s: State, conversation: Conversation): Conversation {
+  const sending = s.outbox.some((p) => "conversationId" in p && p.conversationId === conversation.id && p.fromDraft && p.state !== "failed");
   return s.changes.reduce(
-    (c, { change }) =>
-      change.kind === "update-conversation" && change.conversationId === c.id ? { ...c, status: change.status } : c,
-    conversation,
+    (c, { change }) => {
+      if (!("conversationId" in change) || change.conversationId !== c.id) return c;
+      return change.kind === "discard-draft" ? { ...c, draft: null } : { ...c, status: change.status };
+    },
+    sending ? { ...conversation, draft: null } : conversation,
   );
 }
 

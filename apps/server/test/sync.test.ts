@@ -8,7 +8,7 @@ import { tempDir } from "./helpers";
 import { backlog, MAX_BACKLOG, recordEvent } from "../src/sync";
 
 const user = { id: "u1", name: "a", createdAt: 0, agentOf: null, removed: false };
-const viewer = (id: string) => ({ user: { ...user, id }, support: true, mailUserId: id });
+const viewer = (id: string) => ({ user: { ...user, id }, support: "answer" as const, mailUserId: id });
 
 describe("event log", () => {
   it("returns frames after a cursor", () => {

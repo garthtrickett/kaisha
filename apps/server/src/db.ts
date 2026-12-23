@@ -284,6 +284,11 @@ const MIGRATIONS: readonly string[] = [
     last_used_at INTEGER
   );
   `,
+  `
+  -- agents.support now has levels: 0 none, 1 may draft replies, 2 may send them.
+  ALTER TABLE conversations ADD COLUMN draft TEXT; -- JSON
+  ALTER TABLE support_messages ADD COLUMN drafted_by TEXT;
+  `,
 ];
 
 export function openDb(path: string): Db {

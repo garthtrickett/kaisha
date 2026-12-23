@@ -19,6 +19,14 @@ systemctl --user daemon-reload
 systemctl --user enable -q kaisha.service kaisha-backup.timer
 systemctl --user restart kaisha.service kaisha-backup.timer
 
+# The agent on duty is optional: it runs once its settings exist.
+if [ -f ~/.config/kaisha/agent/env ]; then
+  cp deploy/kaisha-agent.service "$units/"
+  systemctl --user daemon-reload
+  systemctl --user enable -q kaisha-agent.service
+  systemctl --user restart kaisha-agent.service
+fi
+
 for _ in $(seq 30); do
   if curl -fs http://127.0.0.1:8787/api/health >/dev/null; then
     echo "Live: $(git log -1 --format='%h %s')"

@@ -1,5 +1,5 @@
 /** Customers and their support conversations, as stored. */
-import type { Company, Contact, Conversation, SupportMessage } from "@kaisha/protocol";
+import type { Company, Contact, Conversation, Draft, SupportMessage } from "@kaisha/protocol";
 import type { Db } from "../db";
 import { newId } from "../id";
 import { deliver, itemAbout, setItemState } from "../inbox";
@@ -17,6 +17,7 @@ export const previewOf = (body: string): string => shorten(body.replace(/\s+/g, 
 /** The conversation after a message. Notes leave no trace, since customers see these fields. */
 export function withMessage(c: Conversation, m: Pick<SupportMessage, "kind" | "body" | "createdAt">): Conversation {
   if (m.kind === "note") return c;
+  // Any answer settles what a draft was for. A customer's message leaves it, for a person to judge.
   const fromCustomer = m.kind === "customer";
   return {
     ...c,
@@ -25,6 +26,7 @@ export function withMessage(c: Conversation, m: Pick<SupportMessage, "kind" | "b
     at: m.createdAt,
     waiting: fromCustomer,
     status: fromCustomer ? "open" : c.status,
+    draft: fromCustomer ? c.draft : null,
   };
 }
 
@@ -40,10 +42,11 @@ const toContact = (r: ContactRow): Contact => ({
   canSignIn: r.can_sign_in === 1,
 });
 
-type ConversationRow = Omit<Conversation, "contactId" | "waiting" | "createdAt"> & {
+type ConversationRow = Omit<Conversation, "contactId" | "waiting" | "createdAt" | "draft"> & {
   contact_id: string;
   waiting: number;
   created_at: number;
+  draft: string | null;
 };
 const toConversation = (r: ConversationRow): Conversation => ({
   id: r.id,
@@ -55,6 +58,7 @@ const toConversation = (r: ConversationRow): Conversation => ({
   at: r.at,
   waiting: r.waiting === 1,
   createdAt: r.created_at,
+  draft: r.draft ? (JSON.parse(r.draft) as Draft) : null,
 });
 
 type MessageRow = {
@@ -65,6 +69,7 @@ type MessageRow = {
   client_id: string;
   body: string;
   created_at: number;
+  drafted_by: string | null;
 };
 const toMessage = (r: MessageRow): SupportMessage => ({
   id: r.id,
@@ -74,6 +79,7 @@ const toMessage = (r: MessageRow): SupportMessage => ({
   clientId: r.client_id,
   body: r.body,
   createdAt: r.created_at,
+  draftedBy: r.drafted_by,
 });
 
 export function supportSnapshot(db: Db) {
@@ -151,32 +157,47 @@ export function endContactAccess(db: Db, contactId: string): void {
 
 export function saveConversation(db: Db, c: Conversation): Recorded {
   db.prepare(
-    `INSERT INTO conversations (id, version, contact_id, subject, status, preview, at, waiting, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO conversations (id, version, contact_id, subject, status, preview, at, waiting, created_at, draft)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET version = excluded.version, status = excluded.status,
-       preview = excluded.preview, at = excluded.at, waiting = excluded.waiting`,
-  ).run(c.id, c.version, c.contactId, c.subject, c.status, c.preview, c.at, c.waiting ? 1 : 0, c.createdAt);
+       preview = excluded.preview, at = excluded.at, waiting = excluded.waiting, draft = excluded.draft`,
+  ).run(c.id, c.version, c.contactId, c.subject, c.status, c.preview, c.at, c.waiting ? 1 : 0, c.createdAt, c.draft && JSON.stringify(c.draft));
   return recordEvent(db, { type: "conversation.saved", conversation: c });
 }
+
+type Tell = Readonly<{ userIds: readonly string[]; title: string }>;
 
 /** Adds a message, and puts it in the inbox of everyone in `tell`. */
 export function addSupportMessage(
   db: Db,
   before: Conversation,
-  input: Pick<SupportMessage, "kind" | "authorId" | "clientId" | "body">,
-  tell: Readonly<{ userIds: readonly string[]; title: string }>,
+  input: Pick<SupportMessage, "kind" | "authorId" | "clientId" | "body" | "draftedBy">,
+  tell: Tell,
 ) {
   const message: SupportMessage = { ...input, id: newId(), conversationId: before.id, createdAt: Date.now() };
   const conversation = withMessage(before, message);
   const recorded: Recorded[] = conversation === before ? [] : [saveConversation(db, conversation)];
   db.prepare(
-    `INSERT INTO support_messages (id, conversation_id, kind, author_id, client_id, body, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(message.id, message.conversationId, message.kind, message.authorId, message.clientId, message.body, message.createdAt);
+    `INSERT INTO support_messages (id, conversation_id, kind, author_id, client_id, body, created_at, drafted_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    message.id,
+    message.conversationId,
+    message.kind,
+    message.authorId,
+    message.clientId,
+    message.body,
+    message.createdAt,
+    message.draftedBy,
+  );
   recorded.push(recordEvent(db, { type: "support.message", message }));
-  const cause = { kind: "support" as const, conversationId: before.id, title: tell.title, preview: previewOf(message.body) };
-  for (const userId of tell.userIds) recorded.push(deliver(db, { userId, subject: subjectKey(before.id), about: { cause } }));
-  return { message, recorded };
+  return { message, recorded: [...recorded, ...tellAbout(db, before.id, tell, message.body)] };
+}
+
+/** Puts a conversation in people's inboxes. */
+export function tellAbout(db: Db, conversationId: string, tell: Tell, body: string): Recorded[] {
+  const cause = { kind: "support" as const, conversationId, title: tell.title, preview: previewOf(body) };
+  return tell.userIds.map((userId) => deliver(db, { userId, subject: subjectKey(conversationId), about: { cause } }));
 }
 
 const subjectKey = (conversationId: string) => `support:${conversationId}`;

@@ -188,4 +188,60 @@ describe("support", () => {
     expect(mail).toMatchObject([{ to: "cleo@clinic.test", fromName: "Acme support" }]);
     expect(mail[0]!.text).toContain("http://kaisha.test/support/");
   });
+
+  it("asks people to send a draft, which the customer never sees until then", async () => {
+    const { a, b, call, cleo, ask, answer, thread, mail, notified, snapshot } = await world();
+    const { request } = await ask(cleo, "Help");
+    const before = await thread(cleo, request.id);
+    const helper = (await (await call(a, "/api/agents", { name: "helper", access: { support: "draft", email: false } })).json()) as {
+      key: string;
+      agent: { user: { id: string } };
+    };
+    notified.length = 0;
+    const put = (body: string) => call(b, `/api/customers/conversations/${request.id}/draft`, { body }, "PUT");
+    await put("DRAFT one");
+    expect(await thread(cleo, request.id)).toEqual(before);
+    expect(await (await call(cleo, "/api/support/requests")).text()).not.toContain("DRAFT");
+    expect(mail).toEqual([]);
+    // Only people can send it, so the agent isn't asked.
+    expect(notified).toMatchObject([{ notification: { title: "Send bob's reply to Cleo?", body: "DRAFT one" } }]);
+    expect(notified[0]!.to).toHaveLength(1);
+    expect(notified[0]!.to).not.toContain(helper.agent.user.id);
+    expect((await snapshot(a)).inbox.items).toMatchObject([{ state: "unread", cause: { title: "Send bob's reply to Cleo?" } }]);
+
+    const send = (who: string) =>
+      call(who, `/api/customers/conversations/${request.id}/messages`, { kind: "reply", body: "Better words", clientId: "s", fromDraft: true });
+    const { message } = await (await send(a)).json();
+    const s = await snapshot(a);
+    expect(message.draftedBy).toBe(s.users.find((u) => u.name === "bob")!.id);
+    expect(s.conversations).toMatchObject([{ draft: null, waiting: false }]);
+    expect((await thread(cleo, request.id)).messages.map((m) => [m.author, m.body])).toEqual([["Cleo", "Help"], ["alice", "Better words"]]);
+    // Settled for everyone, and pressing Send twice answers once.
+    expect((await snapshot(b)).inbox.items).toEqual([]);
+    expect((await send(b)).status).toBe(409);
+    expect((await send(a)).status).toBe(200);
+    expect(mail).toHaveLength(1);
+    // An ordinary answer needs no draft.
+    expect((await answer(b, request.id, "One more thing")).status).toBe(201);
+  });
+
+  it("drops a draft that's discarded, answered around or closed, but not when the customer writes", async () => {
+    const { a, call, cleo, ask, answer, snapshot } = await world();
+    const { request } = await ask(cleo, "Help");
+    const at = `/api/customers/conversations/${request.id}`;
+    const draft = async () => (await snapshot(a)).conversations[0]!.draft?.body ?? null;
+    const put = async () => expect((await call(a, `${at}/draft`, { body: "Draft" }, "PUT")).status).toBe(200);
+    await put();
+    await call(cleo, `/api/support/requests/${request.id}/messages`, { body: "Hello?", clientId: "h" });
+    expect(await draft()).toBe("Draft");
+    await call(a, `${at}/draft`, undefined, "DELETE");
+    expect(await draft()).toBeNull();
+    await put();
+    await answer(a, request.id, "Written by hand");
+    expect(await draft()).toBeNull();
+    await put();
+    await call(a, at, { status: "closed" }, "PATCH");
+    expect(await draft()).toBeNull();
+    expect((await call(a, `${at}/draft`, { body: "Late" }, "PUT")).status).toBe(400);
+  });
 });

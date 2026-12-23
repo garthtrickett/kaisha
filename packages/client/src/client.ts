@@ -336,7 +336,7 @@ export class KaishaClient {
   }
 
   /** Answers a customer, who is emailed too, or leaves a note only the team sees. Optimistic, like `sendMessage`. */
-  answer(conversationId: string, kind: "reply" | "note", body: string): void {
+  answer(conversationId: string, kind: "reply" | "note", body: string, fromDraft = false): void {
     const me = this.state.me;
     const text = body.trim();
     if (!me || !text) return;
@@ -346,6 +346,7 @@ export class KaishaClient {
         clientId: this.newClientId(),
         conversationId,
         kind,
+        fromDraft,
         authorId: me.id,
         body: text,
         createdAt: this.now(),
@@ -384,6 +385,10 @@ export class KaishaClient {
 
   setConversationStatus(conversationId: string, status: ConversationStatus): void {
     this.change({ kind: "update-conversation", conversationId, status });
+  }
+
+  discardDraft(conversationId: string): void {
+    this.change({ kind: "discard-draft", conversationId });
   }
 
   updateInbox(item: InboxItem, state: InboxState): void {
@@ -526,10 +531,10 @@ export class KaishaClient {
     this.present({ type: "message", message });
   }
 
-  private async sendAnswer({ conversationId, kind, body, clientId }: PendingAnswer): Promise<void> {
+  private async sendAnswer({ conversationId, kind, body, clientId, fromDraft }: PendingAnswer): Promise<void> {
     const { message } = await this.api(`/api/customers/conversations/${enc(conversationId)}/messages`, SupportMessageResponse, {
       method: "POST",
-      body: { kind, body, clientId },
+      body: { kind, body, clientId, fromDraft },
     });
     this.present({ type: "support.message", message });
   }
@@ -571,6 +576,8 @@ export class KaishaClient {
           method: "PATCH",
           body: { status: change.status },
         });
+      case "discard-draft":
+        return this.api(`/api/customers/conversations/${enc(change.conversationId)}/draft`, ConversationResponse, { method: "DELETE" });
       case "update-inbox":
         return this.requestInbox(change.itemId, change.at, change.state);
     }

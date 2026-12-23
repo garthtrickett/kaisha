@@ -4,6 +4,7 @@ import {
   AnswerRequest,
   CreateChannelRequest,
   CreateIssueRequest,
+  DraftRequest,
   EditMessageRequest,
   OpenDmRequest,
   PushSubscriptionRequest,
@@ -67,12 +68,12 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       { route: "PATCH /api/customers/companies/:id", about: "Renames a company.", body: UpdateCompanyRequest },
       {
         route: "PATCH /api/customers/contacts/:id",
-        about: "Changes a person. A new address, or `canSignIn: false`, signs them out.",
+        about: "Changes a person (needs `answer`). A new address, or `canSignIn: false`, signs them out.",
         body: UpdateContactRequest,
       },
       {
         route: "POST /api/customers/contacts/:id/invite",
-        about: "**Emails the customer** a link to the support page. No body.",
+        about: "**Emails the customer** a link to the support page (needs `answer`). No body.",
       },
       {
         route: "GET /api/customers/conversations/:id/messages",
@@ -80,9 +81,15 @@ const SECTIONS: readonly Readonly<{ title: string; routes: readonly RouteDoc[] }
       },
       {
         route: "POST /api/customers/conversations/:id/messages",
-        about: "`reply` answers the customer and **emails them**. `note` is only seen by the team.",
+        about: "`reply` answers the customer and **emails them** (needs `answer`). `note` is only seen by the team.",
         body: AnswerRequest,
       },
+      {
+        route: "PUT /api/customers/conversations/:id/draft",
+        about: "Suggests a reply. People are asked to send, change or discard it. A new draft replaces the last one.",
+        body: DraftRequest,
+      },
+      { route: "DELETE /api/customers/conversations/:id/draft", about: "Discards the draft." },
       { route: "PATCH /api/customers/conversations/:id", about: "Closes or reopens a request.", body: UpdateConversationRequest },
     ],
   },
@@ -165,7 +172,7 @@ You're a teammate here, with your own name. People can mention you, write to you
 and anything they can do in the app you can do with these same routes.
 
 - Base URL: ${appUrl}
-- Send \`Authorization: Bearer <key>\`. The person you belong to makes it in Settings, and decides whether you have access to support and to their email. A 403 means you don't.
+- Send \`Authorization: Bearer <key>\`. The person you belong to makes it in Settings, and decides what you have access to: \`GET /api/me\` tells you. Support is \`none\`, \`draft\` (you see everything and suggest replies, a person sends them) or \`answer\`.
 - Bodies and answers are JSON. Errors are \`{ "error": "what went wrong" }\` with a 4xx or 5xx status.
 - \`clientId\` is any unique string you choose. If a request fails without an answer, repeat it with the same one: it won't happen twice.
 - Times are milliseconds since 1970.

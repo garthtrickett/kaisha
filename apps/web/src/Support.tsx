@@ -6,7 +6,7 @@ import {
   type KaishaClient,
   type PendingAnswer,
 } from "@kaisha/client";
-import { MAX_MESSAGE_LENGTH, type NewIssue, type SupportMessage } from "@kaisha/protocol";
+import { MAX_MESSAGE_LENGTH, type Conversation, type NewIssue, type SupportMessage } from "@kaisha/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AgentTag } from "./AgentTag";
 import { Body } from "./Body";
@@ -54,7 +54,9 @@ export function SupportPage({ client }: { client: KaishaClient }) {
             <div key={c.id} className={`inbox-row ${c.waiting && c.status === "open" ? "unread" : ""}`}>
               <a href={supportUrl(c.id)}>
                 {c.waiting && c.status === "open" && <span className="unread-dot" role="img" aria-label="Waiting for an answer" />}
-                <span className="inbox-title">{contactTitle(client.getState(), c.contactId)}</span>
+                <span className="inbox-title">
+                  {contactTitle(client.getState(), c.contactId)} {c.draft && <span className="agent-tag">reply ready</span>}
+                </span>
                 <span className="muted inbox-preview">{c.preview}</span>
               </a>
               <time className="muted small">{when(c.at)}</time>
@@ -118,7 +120,7 @@ export function ConversationPage({
             ))}
             <div ref={end} />
           </div>
-          <AnswerBox client={client} id={id} name={contact.name} emailed={contact.canSignIn} />
+          <AnswerBox client={client} conversation={conversation} name={contact.name} emailed={contact.canSignIn} />
         </>
       )}
     </main>
@@ -135,6 +137,7 @@ function SupportRow({
   customer: string;
 }) {
   const teammate = useSelector(client, (s) => s.users[m.authorId]);
+  const drafter = useSelector(client, (s) => ("draftedBy" in m && m.draftedBy ? s.users[m.draftedBy]?.name : undefined));
   const pending = "state" in m ? m : null;
   return (
     <div className={`message support-${m.kind} ${pending ? `pending ${pending.state}` : ""}`}>
@@ -142,6 +145,7 @@ function SupportRow({
         <span className="author">{m.kind === "customer" ? customer : (teammate?.name ?? "Unknown")}</span>
         <AgentTag client={client} user={teammate} />
         {m.kind === "note" && <span className="chip">Note, team only</span>}
+        {drafter && <span className="muted small">drafted by {drafter}</span>}
         <time dateTime={new Date(m.createdAt).toISOString()}>{dayAndTime(m.createdAt)}</time>
       </div>
       <Body client={client} text={m.body} />
@@ -163,7 +167,22 @@ function SupportRow({
 /** Unsent text per conversation, so looking elsewhere doesn't lose it. */
 const drafts = new Map<string, string>();
 
-function AnswerBox({ client, id, name, emailed }: { client: KaishaClient; id: string; name: string; emailed: boolean }) {
+function AnswerBox({
+  client,
+  conversation,
+  name,
+  emailed,
+}: {
+  client: KaishaClient;
+  conversation: Conversation;
+  name: string;
+  emailed: boolean;
+}) {
+  const { id, draft } = conversation;
+  const drafter = useSelector(client, (s) => s.users[draft?.authorId ?? ""]?.name ?? "Someone");
+  /** The text being written started as the draft, so sending it settles the draft. */
+  const [editing, setEditing] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
   const [kind, setKind] = useState<"reply" | "note">("reply");
   const [text, setTextState] = useState(() => drafts.get(id) ?? "");
   const setText = (value: string) => {
@@ -172,7 +191,8 @@ function AnswerBox({ client, id, name, emailed }: { client: KaishaClient; id: st
   };
   const send = () => {
     if (!text.trim()) return;
-    client.answer(id, kind, text);
+    client.answer(id, kind, text, kind === "reply" && editing && draft !== null);
+    setEditing(false);
     setText("");
     setKind("reply");
   };
@@ -180,6 +200,13 @@ function AnswerBox({ client, id, name, emailed }: { client: KaishaClient; id: st
     kind === "note"
       ? `Note for the team. ${name} can't see it.`
       : `Reply to ${name}. ${emailed ? "They get it by email too." : "They can't sign in, so they won't see it."}`;
+  const edit = () => {
+    if (!draft || (text.trim() && !confirm("Replace what you've written?"))) return;
+    setKind("reply");
+    setText(draft.body);
+    setEditing(true);
+    input.current?.focus();
+  };
   return (
     <form
       className={`answer ${kind}`}
@@ -188,7 +215,28 @@ function AnswerBox({ client, id, name, emailed }: { client: KaishaClient; id: st
         send();
       }}
     >
+      {draft && !editing && (
+        <div className="draft">
+          <div className="small muted">
+            {drafter} suggests this reply to {name}
+            {conversation.waiting && draft.createdAt < conversation.at && ". It was written before their latest message."}
+          </div>
+          <Body client={client} text={draft.body} />
+          <div className="row">
+            <button type="button" className="primary" onClick={() => client.answer(id, "reply", draft.body, true)}>
+              Send to {name}
+            </button>
+            <button type="button" onClick={edit}>
+              Edit
+            </button>
+            <button type="button" onClick={() => client.discardDraft(id)}>
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
       <textarea
+        ref={input}
         aria-label={kind === "note" ? "Note" : "Reply"}
         placeholder={placeholder}
         rows={3}
