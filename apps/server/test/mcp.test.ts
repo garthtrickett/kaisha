@@ -55,6 +55,7 @@ describe("MCP", () => {
     expect((await snapshot()).issues).toMatchObject([{ status: "done", assigneeId: null, title: "Buy a coat" }]);
     expect(await use("get_issue", { issue: "KAI-1" })).toMatch(/Comments:\n\[.*\] helper: Went with black \(id \w+\)$/);
     expect(await use("list_issues")).toBe("None.");
+    expect(await use("overview")).toContain("Open issues:\nNone.\n\nFinished issues: 1.");
     expect(await use("list_issues", { status: "finished" })).toContain("Buy a coat");
     const found = await use("search", { query: "black" });
     expect(found).toMatch(/Messages:\nKAI-1 .*Went with black/);

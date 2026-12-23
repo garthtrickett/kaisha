@@ -187,6 +187,7 @@ function kaisha(s: Snapshot, call: ReturnType<typeof caller>, appUrl: string): M
           `Channels: ${s.channels.filter((c) => !c.members).map((c) => `#${c.name}`).join(", ")}`,
           `\nNeeds you:\n${listOr(s.inbox.items.map((i) => inboxLine(s, i)), "Nothing.")}`,
           `\nOpen issues:\n${listed(s, s.issues.filter((i) => !isFinished(i)))}`,
+          `\nFinished issues: ${s.issues.filter(isFinished).length}. list_issues shows them.`,
         ].join("\n"),
       ),
   );
