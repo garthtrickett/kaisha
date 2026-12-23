@@ -1,9 +1,9 @@
 /**
  * The impure edge of email: Gmail over IMAP and SMTP, using app passwords.
  *
- * The mailbox is opened read-only, so nothing here can mark, move or delete
- * mail in Gmail. New mail is noticed at once; reading and archiving done in
- * Gmail are picked up within a minute for what's open in the inbox.
+ * New mail is noticed at once. Reading and archiving go both ways: from here
+ * right away, and from Gmail within a minute for what's open in the inbox.
+ * Those are the only changes ever made in Gmail; nothing here deletes mail.
  */
 import type { MailAddress } from "@kaisha/protocol";
 import { ImapFlow, type FetchMessageObject } from "imapflow";
@@ -13,7 +13,7 @@ import { emailOf, userByEmail } from "../auth";
 import type { Db } from "../db";
 import type { Broadcaster } from "../sync";
 import { textFromHtml, type IncomingMail, type MailFlags } from "./rules";
-import { addMail, allMailUids, applyFlags, cursorOf, openMailUids, startCopy } from "./store";
+import { addMail, allMailUids, applyFlags, cursorOf, markSaved, openMailUids, startCopy, unsavedMail } from "./store";
 
 export type Mailbox = Readonly<{ address: string; password: string }>;
 
@@ -33,6 +33,8 @@ export type SendResult = Readonly<{ status: "sent" | "unknown" } | { status: "re
 export interface MailGateway {
   /** The user's connected address, if they have one. */
   addressOf(userId: string): string | null;
+  /** There are changes to pass on to Gmail. */
+  changed(userId: string): void;
   send(userId: string, email: OutgoingEmail): Promise<SendResult>;
   /** Null when Gmail can't be reached or no longer has it. */
   attachment(userId: string, uid: number, index: number): Promise<{ name: string; type: string; content: Uint8Array } | null>;
@@ -82,6 +84,8 @@ export function connectGmail(db: Db, live: Broadcaster, mailboxes: readonly Mail
 
   return {
     addressOf: (userId) => boxOf(userId)?.address ?? null,
+
+    changed: (userId) => sessions.get(userId)?.wake(),
 
     async send(userId, email) {
       const box = boxOf(userId);
@@ -144,7 +148,7 @@ class Session {
     try {
       const all = (await this.client.list()).find((f) => f.specialUse === "\\All");
       if (!all) throw new Error("Turn on 'Show in IMAP' for All Mail in Gmail's label settings");
-      const { uidValidity } = await this.client.mailboxOpen(all.path, { readOnly: true });
+      const { uidValidity } = await this.client.mailboxOpen(all.path);
       if (cursorOf(this.db, this.userId)?.uidValidity !== String(uidValidity)) {
         startCopy(this.db, this.userId, String(uidValidity));
       }
@@ -152,6 +156,7 @@ class Session {
         this.stale = false;
         const full = Date.now() >= nextFull;
         if (full) nextFull = Date.now() + 15 * MINUTE;
+        await this.saveChanges(); // first, so what Gmail says next already includes them
         await this.refreshFlags(full ? allMailUids(this.db, this.userId) : openMailUids(this.db, this.userId));
         await this.fetchNew();
         onHealthy();
@@ -200,6 +205,20 @@ class Session {
       // The first copy leaves gaps, so it only counts once it's complete, and then up to the newest message.
       const copiedTo = lastUid ? chunk[chunk.length - 1]! : last ? Math.max(newest, chunk[chunk.length - 1]!) : 0;
       addMail(this.db, this.live, this.userId, batch, copiedTo);
+    }
+  }
+
+  private async saveChanges(): Promise<void> {
+    for (const unsaved of unsavedMail(this.db, this.userId)) {
+      const { change, on, uids } = unsaved;
+      const flags = [change === "seen" ? "\\Seen" : "\\Inbox"];
+      const options = { uid: true, useLabels: change === "inbox" };
+      const range = uids.join(",");
+      const saved = on
+        ? await this.client.messageFlagsAdd(range, flags, options)
+        : await this.client.messageFlagsRemove(range, flags, options);
+      if (!saved) throw new Error("Gmail didn't take a change; it will be tried again");
+      markSaved(this.db, this.userId, unsaved);
     }
   }
 

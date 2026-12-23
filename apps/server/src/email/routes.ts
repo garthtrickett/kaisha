@@ -27,7 +27,9 @@ export function mailRoutes({ db, live, mail }: { db: Db; live: Broadcaster; mail
     })
 
     .post("/threads/:id/read", (c) => {
-      markThreadSeen(db, live, c.get("user").id, c.req.param("id"));
+      const me = c.get("user").id;
+      markThreadSeen(db, live, me, c.req.param("id"));
+      mail.changed(me);
       return c.json({ ok: true });
     })
 

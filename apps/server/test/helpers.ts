@@ -29,6 +29,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[] } = {
   const sending: { result: SendResult } = { result: { status: "sent" } };
   const mailGateway: MailGateway = {
     addressOf: () => "me@mail.test",
+    changed: () => {},
     send: async (_userId, email) => (emails.push(email), sending.result),
     attachment: async (_userId, uid, index) => ({ name: `${uid}-${index}.html`, type: "text/html", content: Buffer.from("<b>") }),
   };

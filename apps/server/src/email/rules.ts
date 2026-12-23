@@ -46,6 +46,15 @@ export function stateAfterGmail(
   return state;
 }
 
+/** The other direction: what a change in the Kaisha inbox means for the conversation in Gmail. */
+export function gmailAfterState(
+  before: InboxItem["state"],
+  after: InboxItem["state"],
+): Readonly<{ seen: boolean; inInbox?: boolean }> {
+  if (after === "done") return { seen: true, inInbox: false };
+  return { seen: after === "read", ...(before === "done" && { inInbox: true }) };
+}
+
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 const HIDDEN = new Set(["style", "script", "head", "title"]);

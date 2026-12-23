@@ -1,10 +1,10 @@
 /** The local copy of each mailbox. */
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { MailMessage, MailThread } from "@kaisha/protocol";
+import type { InboxItem, MailMessage, MailThread } from "@kaisha/protocol";
 import { transaction, type Db } from "../db";
 import { deliver, itemAbout, openItems, setItemState } from "../inbox";
 import { recordEvent, type Broadcaster, type Recorded } from "../sync";
-import { nameOf, needsAttention, previewOf, stateAfterGmail, type IncomingMail, type MailFlags } from "./rules";
+import { gmailAfterState, nameOf, needsAttention, previewOf, stateAfterGmail, type IncomingMail, type MailFlags } from "./rules";
 
 type MailRow = {
   id: number;
@@ -23,6 +23,8 @@ type MailRow = {
   outgoing: number;
   seen: number;
   in_inbox: number;
+  unsaved_seen: number;
+  unsaved_inbox: number;
 };
 
 const toMail = (r: MailRow): MailMessage => ({
@@ -148,24 +150,26 @@ export function applyFlags(
   const recorded = transaction(db, () => {
     const known = db
       .prepare(
-        `SELECT uid, thread_id, seen, in_inbox FROM mail_messages
+        `SELECT uid, thread_id, seen, in_inbox, unsaved_seen, unsaved_inbox FROM mail_messages
          WHERE user_id = ? AND uid IN (SELECT value FROM json_each(?))`,
       )
-      .all(userId, JSON.stringify(uids)) as Pick<MailRow, "uid" | "thread_id" | "seen" | "in_inbox">[];
-    const changed = known.filter((r) => {
+      .all(userId, JSON.stringify(uids)) as Omit<MailRow, "id">[];
+    const changed = known.flatMap((r) => {
       const f = now.get(r.uid);
-      // Read here counts as read, even while Gmail still has it as unread.
-      return !f || Number(f.inInbox) !== r.in_inbox || (f.seen && r.seen === 0);
+      if (!f) return [{ ...r, gone: true }];
+      // What the user did here wins until Gmail has been told.
+      const seen = r.unsaved_seen ? r.seen : Number(f.seen);
+      const in_inbox = r.unsaved_inbox ? r.in_inbox : Number(f.inInbox);
+      return seen === r.seen && in_inbox === r.in_inbox ? [] : [{ ...r, seen, in_inbox, gone: false }];
     });
     const threads = [...new Set(changed.map((r) => r.thread_id))];
     const before = new Map(threads.map((t) => [t, threadFlags(db, userId, t)]));
-    for (const { uid } of changed) {
-      const f = now.get(uid);
-      if (!f) db.prepare("DELETE FROM mail_messages WHERE user_id = ? AND uid = ?").run(userId, uid);
+    for (const { uid, seen, in_inbox, gone } of changed) {
+      if (gone) db.prepare("DELETE FROM mail_messages WHERE user_id = ? AND uid = ?").run(userId, uid);
       else {
-        db.prepare("UPDATE mail_messages SET in_inbox = ?, seen = MAX(seen, ?) WHERE user_id = ? AND uid = ?").run(
-          Number(f.inInbox),
-          Number(f.seen),
+        db.prepare("UPDATE mail_messages SET seen = ?, in_inbox = ? WHERE user_id = ? AND uid = ?").run(
+          seen,
+          in_inbox,
           userId,
           uid,
         );
@@ -188,6 +192,73 @@ function threadFlags(db: Db, userId: string, threadId: string): MailFlags[] {
     .prepare("SELECT uid, seen, in_inbox FROM mail_messages WHERE user_id = ? AND thread_id = ?")
     .all(userId, threadId) as Pick<MailRow, "uid" | "seen" | "in_inbox">[];
   return rows.map(toFlags);
+}
+
+// --- Telling Gmail ---
+
+/**
+ * Changes a conversation here, to be passed on to Gmail. Reading and archiving
+ * cover all of it; undoing them touches only the latest message received, which
+ * is all Gmail needs to show the conversation as unread or back in the inbox.
+ */
+function changeThread(
+  db: Db,
+  userId: string,
+  threadId: string,
+  { seen, inInbox }: { seen?: boolean; inInbox?: boolean },
+): Recorded | null {
+  const latest = `AND id = (SELECT id FROM mail_messages WHERE user_id = ? AND thread_id = ? AND outgoing = 0
+    ORDER BY at DESC, id DESC LIMIT 1)`;
+  const set = (column: "seen" | "in_inbox", unsaved: string, value: boolean, everything: boolean): number =>
+    Number(
+      db
+        .prepare(
+          `UPDATE mail_messages SET ${column} = ?, ${unsaved} = 1
+           WHERE user_id = ? AND thread_id = ? AND ${column} != ? ${everything ? "" : latest}`,
+        )
+        .run(Number(value), userId, threadId, Number(value), ...(everything ? [] : [userId, threadId])).changes,
+    );
+  const changes =
+    (seen === undefined ? 0 : set("seen", "unsaved_seen", seen, seen)) +
+    (inInbox === undefined ? 0 : set("in_inbox", "unsaved_inbox", inInbox, !inInbox));
+  return changes ? recordChange(db, userId, [threadId]) : null;
+}
+
+export function markThreadSeen(db: Db, live: Broadcaster, userId: string, threadId: string): void {
+  const recorded = transaction(db, () => changeThread(db, userId, threadId, { seen: true }));
+  if (recorded) live.broadcast(recorded);
+}
+
+/** Carries a change to an inbox item over to its email. */
+export function followInbox(db: Db, live: Broadcaster, userId: string, before: InboxItem, after: InboxItem): void {
+  if (after.cause.kind !== "email") return;
+  const { mailThreadId } = after.cause;
+  const change = gmailAfterState(before.state, after.state);
+  const recorded = transaction(db, () => changeThread(db, userId, mailThreadId, change));
+  if (recorded) live.broadcast(recorded);
+}
+
+/** Messages Gmail has to be told about, for each thing that can change. */
+export function unsavedMail(db: Db, userId: string) {
+  const uids = (column: "seen" | "in_inbox", unsaved: string, value: number): number[] =>
+    (
+      db.prepare(`SELECT uid FROM mail_messages WHERE user_id = ? AND ${unsaved} AND ${column} = ?`).all(userId, value) as {
+        uid: number;
+      }[]
+    ).map((r) => r.uid);
+  return ([true, false] as const).flatMap((on) => [
+    { change: "seen" as const, on, uids: uids("seen", "unsaved_seen", Number(on)) },
+    { change: "inbox" as const, on, uids: uids("in_inbox", "unsaved_inbox", Number(on)) },
+  ]).filter((c) => c.uids.length > 0);
+}
+
+/** Gmail has it now. Anything the user changed again meanwhile stays unsaved. */
+export function markSaved(db: Db, userId: string, { change, on, uids }: ReturnType<typeof unsavedMail>[number]): void {
+  const [column, unsaved] = change === "seen" ? ["seen", "unsaved_seen"] : ["in_inbox", "unsaved_inbox"];
+  db.prepare(
+    `UPDATE mail_messages SET ${unsaved} = 0
+     WHERE user_id = ? AND ${column} = ? AND uid IN (SELECT value FROM json_each(?))`,
+  ).run(userId, Number(on), JSON.stringify(uids));
 }
 
 // --- Reading ---
@@ -260,16 +331,6 @@ export function searchThreads(db: Db, userId: string, query: string): MailThread
     )
     .all(userId, userId, userId, query) as ThreadRow[];
   return rows.map(toThread);
-}
-
-export function markThreadSeen(db: Db, live: Broadcaster, userId: string, threadId: string): void {
-  const recorded = transaction(db, () => {
-    const { changes } = db
-      .prepare("UPDATE mail_messages SET seen = 1 WHERE user_id = ? AND thread_id = ? AND seen = 0")
-      .run(userId, threadId);
-    return changes ? recordChange(db, userId, [threadId]) : null;
-  });
-  if (recorded) live.broadcast(recorded);
 }
 
 // --- Sending ---

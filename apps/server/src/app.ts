@@ -2,7 +2,7 @@ import type { Snapshot } from "@kaisha/protocol";
 import { Hono } from "hono";
 import { authRoutes, listUsers, meRoutes, requireUser, type AuthDeps, type AuthedEnv } from "./auth";
 import { chatRoutes, fileRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
-import { mailRoutes, type MailGateway } from "./email";
+import { followInbox, mailRoutes, type MailGateway } from "./email";
 import { HttpError } from "./http";
 import { inboxRoutes, openItems } from "./inbox";
 import { issueRoutes, listIssues } from "./issues";
@@ -45,7 +45,16 @@ export function createApp(deps: AppDeps) {
   });
   app.route("/api/files", fileRoutes(deps));
   app.route("/api/issues", issueRoutes(deps));
-  app.route("/api/inbox", inboxRoutes(deps));
+  app.route(
+    "/api/inbox",
+    inboxRoutes({
+      ...deps,
+      onChange: (userId, before, after) => {
+        followInbox(db, deps.live, userId, before, after);
+        deps.mail.changed(userId);
+      },
+    }),
+  );
   app.route("/api/mail", mailRoutes(deps));
   app.route("/api/push", pushRoutes(deps));
   app.route("/api", chatRoutes(deps));

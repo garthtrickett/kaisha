@@ -2,7 +2,7 @@ import type { MailMessage, MailThread, Snapshot } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import { parseMailboxes } from "../src/email";
 import { needsAttention, previewOf, stateAfterGmail, textFromHtml, type IncomingMail } from "../src/email/rules";
-import { addMail, applyFlags, cursorOf, startCopy } from "../src/email/store";
+import { addMail, applyFlags, cursorOf, markSaved, startCopy, unsavedMail } from "../src/email/store";
 import { setup } from "./helpers";
 
 const incoming = (uid: number, over: Partial<IncomingMail> = {}): IncomingMail => ({
@@ -91,6 +91,67 @@ describe("email in the inbox", () => {
     expect(await threads()).toMatchObject([{ count: 1 }]);
     expect(await inbox()).toMatchObject([{ version: 1 }]);
     expect(cursorOf(db, me)).toEqual({ uidValidity: "1", lastUid: 7 });
+  });
+});
+
+describe("passing changes on to Gmail", () => {
+  async function withItem() {
+    const t = await mailbox();
+    t.add(incoming(1), incoming(2, { threadId: "t1", outgoing: true, seen: true }), incoming(3, { threadId: "t1" }));
+    const mark = async (state: string) => {
+      const [item] = (await t.inbox()).concat(done);
+      const res = await t.call(t.a, `/api/inbox/${item!.id}`, { state, at: item!.at }, "PATCH");
+      done = [(await res.json()).item];
+    };
+    let done: Snapshot["inbox"]["items"] = [];
+    const unsaved = () => unsavedMail(t.db, t.me);
+    const save = () => unsaved().forEach((u) => markSaved(t.db, t.me, u));
+    return { ...t, mark, unsaved, save };
+  }
+
+  it("archives and reads a finished conversation, and undoes both", async () => {
+    const { mark, unsaved, save, flags } = await withItem();
+    await mark("done");
+    expect(unsaved()).toEqual([
+      { change: "seen", on: true, uids: [1, 3] },
+      { change: "inbox", on: false, uids: [1, 2, 3] },
+    ]);
+    save();
+    expect(unsaved()).toEqual([]);
+    await mark("unread");
+    expect(unsaved()).toEqual([
+      { change: "inbox", on: true, uids: [3] },
+      { change: "seen", on: false, uids: [3] },
+    ]);
+    flags([1], { uid: 1, seen: true, inInbox: false });
+    expect(unsaved()).toHaveLength(2);
+  });
+
+  it("doesn't let Gmail's older answer undo what was just done here", async () => {
+    const { mark, unsaved, flags, inbox, thread } = await withItem();
+    await mark("read");
+    const old = [1, 2, 3].map((uid) => ({ uid, seen: false, inInbox: true }));
+    flags([1, 3], ...old);
+    expect((await thread("t1")).map((m) => m.seen)).toEqual([true, true, true]);
+    expect(await inbox()).toMatchObject([{ state: "read" }]);
+    expect(unsaved()).toEqual([{ change: "seen", on: true, uids: [1, 3] }]);
+  });
+
+  it("keeps a change made while an earlier one was being saved", async () => {
+    const { mark, unsaved, db, me } = await withItem();
+    await mark("read");
+    const inFlight = unsaved();
+    await mark("unread");
+    inFlight.forEach((u) => markSaved(db, me, u));
+    expect(unsaved()).toEqual([{ change: "seen", on: false, uids: [3] }]);
+  });
+
+  it("shows mail as unread again when it's marked so in Gmail", async () => {
+    const { mark, save, flags, threads } = await withItem();
+    await mark("read");
+    save();
+    flags([3], { uid: 3, seen: false, inInbox: true });
+    expect(await threads()).toMatchObject([{ unread: true }]);
   });
 });
 

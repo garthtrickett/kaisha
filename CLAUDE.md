@@ -81,8 +81,9 @@ marking it done never hides something newer.
 ## Email
 
 `apps/server/src/email/gmail.ts` keeps an IMAP connection per mailbox and copies
-new mail into SQLite. It opens Gmail **read-only**: reading or finishing mail in
-Kaisha changes nothing in Gmail. Changes made in Gmail do come across.
+new mail into SQLite. Reading and archiving (Done) go both ways; nothing else is
+ever changed in Gmail, and nothing is deleted. Changes made here are saved as
+`unsaved_*` first and win over what Gmail says until it has been told.
 
 - **Email HTML is hostile.** It's only shown through `emailPage` in a sandboxed
   frame without scripts, and remote images wait for a click.

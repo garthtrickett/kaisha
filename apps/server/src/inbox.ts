@@ -66,7 +66,14 @@ export function setItemState(db: Db, userId: string, before: InboxItem, state: I
   return { item, recorded: recordEvent(db, { type: "inbox.updated", item }, [userId]) };
 }
 
-export function inboxRoutes({ db, live }: { db: Db; live: Broadcaster }) {
+export interface InboxDeps {
+  db: Db;
+  live: Broadcaster;
+  /** Called after someone changes one of their items. */
+  onChange: (userId: string, before: InboxItem, after: InboxItem) => void;
+}
+
+export function inboxRoutes({ db, live, onChange }: InboxDeps) {
   return new Hono<AuthedEnv>().patch("/:id", async (c) => {
     const { state, at } = await parseBody(c, UpdateInboxRequest);
     const me = c.get("user").id;
@@ -78,6 +85,7 @@ export function inboxRoutes({ db, live }: { db: Db; live: Broadcaster }) {
     if (before.at !== at || before.state === state) return c.json({ item: before });
     const { item, recorded } = transaction(db, () => setItemState(db, me, before, state));
     live.broadcast(recorded);
+    onChange(me, before, item);
     return c.json({ item });
   });
 }

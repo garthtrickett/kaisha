@@ -203,6 +203,14 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (user_id, client_id)
   );
   `,
+  `
+  -- Changes made here that Gmail hasn't been told about yet.
+  ALTER TABLE mail_messages ADD COLUMN unsaved_seen INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE mail_messages ADD COLUMN unsaved_inbox INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX mail_unsaved ON mail_messages(user_id) WHERE unsaved_seen OR unsaved_inbox;
+  -- Until now, reading here was never passed on.
+  UPDATE mail_messages SET unsaved_seen = 1 WHERE seen = 1 AND outgoing = 0;
+  `,
 ];
 
 export function openDb(path: string): Db {
