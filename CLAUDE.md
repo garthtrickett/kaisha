@@ -34,8 +34,9 @@ API.** The UI has no private doors; it uses the same routes.
 - **Nothing reaches a customer from an agent that only drafts.** Agents read what
   customers write, so assume they can be talked into anything. Guard whatever
   emails a customer or changes who they are with `mustAnswer`.
-- `apps/agent` gives the model no tools: conversation in, a `Decision` out, and
-  `work.ts` carries it out. Widen `Decision` before ever giving it tools.
+- `apps/agent` gives the model no tools: conversation in, a decision out, and
+  `work.ts` carries it out and reports what happened. Teammates can ask it to
+  change things (`TeamDecision`); a customer's request can't (`SupportDecision`).
 - `reference.ts` describes every route and is served at `/api/docs`. A test fails
   if a route is missing from it, so document a route in the change that adds it.
 - Write errors that tell the caller what to do next. Agents read them too.

@@ -39,7 +39,7 @@ curl -H "Authorization: Bearer $KAISHA_KEY" 'https://kaisha.example.com/api/inbo
 
 ### An agent on duty
 
-`apps/agent` keeps one listening. It answers when it's mentioned, messaged or assigned an issue, and drafts replies to customers for a person to send. It uses the Claude Code signed in on that machine, with all its tools off.
+`apps/agent` keeps one listening. It answers when it's mentioned, messaged or assigned an issue, opens and changes issues when asked, and drafts replies to customers for a person to send. It uses the Claude Code signed in on that machine, with all its tools off.
 
 ```sh
 KAISHA_URL=https://kaisha.example.com \

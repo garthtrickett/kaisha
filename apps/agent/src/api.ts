@@ -1,5 +1,16 @@
 /** The little of Kaisha's API this agent uses. */
-import { Inbox, IssueResponse, Message, MessagePage, MessageResponse, Snapshot, SupportMessagesResponse, type InboxItem } from "@kaisha/protocol";
+import {
+  Inbox,
+  IssueResponse,
+  MessagePage,
+  MessageResponse,
+  Snapshot,
+  SupportMessagesResponse,
+  type InboxItem,
+  type IssuePatch,
+  type Message,
+  type NewIssue,
+} from "@kaisha/protocol";
 import { z } from "zod";
 
 export class ApiError extends Error {
@@ -44,8 +55,8 @@ export function createApi(fetchPath: Fetch, key: string) {
     note: (id: string, body: string, clientId: string) =>
       call(`${conversation(id)}/messages`, z.unknown(), "POST", { kind: "note", body, clientId }),
     draft: (id: string, body: string) => call(`${conversation(id)}/draft`, z.unknown(), "PUT", { body }),
-    openIssue: async (title: string, description: string) =>
-      (await call("/api/issues", IssueResponse, "POST", { title, description })).issue,
+    openIssue: async (issue: NewIssue) => (await call("/api/issues", IssueResponse, "POST", issue)).issue,
+    updateIssue: (id: string, patch: IssuePatch) => call(`/api/issues/${id}`, z.unknown(), "PATCH", patch),
   };
 }
 export type Api = ReturnType<typeof createApi>;

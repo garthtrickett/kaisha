@@ -4,7 +4,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { Decision } from "./prompt";
 import type { Think } from "./work";
 
 const TIMEOUT_MS = 180_000;
@@ -12,9 +11,9 @@ const Output = z.object({ is_error: z.boolean(), structured_output: z.unknown().
 
 export function claudeCode(model: string): Think {
   const emptyDir = mkdtempSync(join(tmpdir(), "kaisha-agent-"));
-  const { $schema: _, ...schema } = z.toJSONSchema(Decision);
-  return ({ system, prompt }) =>
+  return ({ system, prompt, answer }) =>
     new Promise((resolve, reject) => {
+      const { $schema: _, ...schema } = z.toJSONSchema(answer);
       const args = ["-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--model", model];
       const child = spawn("claude", [...args, "--output-format", "json", "--json-schema", JSON.stringify(schema), "--system-prompt", system], {
         cwd: emptyDir,
@@ -39,7 +38,7 @@ export function claudeCode(model: string): Think {
           const output = Output.parse(JSON.parse(out));
           if (output.is_error) throw new Error(output.result ?? "unknown error");
           console.log(`Thought it through (about $${(output.total_cost_usd ?? 0).toFixed(3)} at list price)`);
-          resolve(Decision.parse(output.structured_output));
+          resolve(answer.parse(output.structured_output));
         } catch (e) {
           reject(new Error(`Claude failed (exit ${code}): ${(e as Error).message.slice(0, 300)} ${err.slice(0, 300)}`));
         }
