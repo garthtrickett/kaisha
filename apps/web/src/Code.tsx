@@ -99,11 +99,16 @@ export function GitHubSettings({ client }: { client: KaishaClient }) {
       )}
       {status?.app && (
         <>
-          {status.repos.map((r) => (
-            <span key={r.name}>
-              {r.name} {r.private && <span className="muted small">Private</span>}
-            </span>
-          ))}
+          {status.repos.length > 0 && (
+            <details>
+              <summary>{status.repos.length === 1 ? "1 repository" : `${status.repos.length} repositories`}</summary>
+              {status.repos.map((r) => (
+                <div key={r.name}>
+                  {r.name} {r.private && <span className="muted small">Private</span>}
+                </div>
+              ))}
+            </details>
+          )}
           <a href={status.app.installUrl} target="_blank" rel="noreferrer">
             {status.repos.length ? "Change repositories" : "Choose repositories"}
           </a>
