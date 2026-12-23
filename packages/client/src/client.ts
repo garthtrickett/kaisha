@@ -6,6 +6,7 @@
 import {
   AgentResponse,
   AgentsResponse,
+  CodeChangeResponse,
   GitHubSetup,
   GitHubStatus,
   AttachmentResponse,
@@ -480,6 +481,12 @@ export class KaishaClient {
 
   connectGitHub(): Promise<GitHubSetup> {
     return this.api("/api/github/connect", GitHubSetup, { method: "POST" });
+  }
+
+  /** Waits for GitHub: whether it landed isn't ours to guess. */
+  async land(id: string, landing: boolean): Promise<void> {
+    const { change } = await this.api("/api/github/land", CodeChangeResponse, { method: "POST", body: { id, landing } });
+    this.present({ type: "code", change });
   }
 
   async agents(): Promise<readonly Agent[]> {

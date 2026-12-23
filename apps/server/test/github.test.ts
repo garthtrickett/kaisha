@@ -16,15 +16,19 @@ const APP = {
 /** Kaisha connected to a pretend GitHub, with issues KAI-1 to KAI-3. */
 async function world() {
   const asked: string[] = [];
+  const sent: unknown[] = [];
   const answers: Record<string, unknown> = {
     "POST /app-manifests/good/conversions": APP,
     "GET /app/installations": [{ id: 5 }],
     "POST /app/installations/5/access_tokens": { token: "t", expires_at: "2999-01-01T00:00:00Z" },
+    "GET /repos/acme/app/installation": { id: 5 },
     "GET /installation/repositories": { repositories: [{ full_name: "acme/app", private: true }] },
   };
   const fetchGitHub = (async (url: string, init: RequestInit) => {
     const route = `${init.method} ${new URL(url).pathname}`;
     asked.push(route);
+    if (init.body) sent.push(JSON.parse(String(init.body)));
+    if (answers[route] === "conflict") return Response.json({}, { status: 409 });
     return route in answers ? Response.json(answers[route]) : Response.json({}, { status: 404 });
   }) as typeof fetch;
   const t = setup({ github: fetchGitHub });
@@ -63,7 +67,7 @@ async function world() {
   const snapshot = async (cookie = alice): Promise<Snapshot> => (await t.call(cookie, "/api/snapshot")).json();
   const code = async (): Promise<CodeChange[]> => (await snapshot()).code;
   const statuses = async () => (await snapshot()).issues.map((i) => i.status);
-  return { ...t, alice, answers, asked, fetchGitHub, connect, hook, push, checks, snapshot, code, statuses };
+  return { ...t, alice, answers, asked, sent, fetchGitHub, connect, hook, push, checks, snapshot, code, statuses };
 }
 
 describe("connecting GitHub", () => {
@@ -124,6 +128,14 @@ describe("pushes", () => {
     expect(await statuses()).toEqual(["done", "todo", "todo"]);
     await push("kai-1", [], { deleted: true });
     expect(await code()).toMatchObject([{ state: "landed" }]);
+  });
+
+  it("count as landed even if the branch's deletion is heard of first", async () => {
+    const { push, code } = await world();
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    await push("kai-1", [], { deleted: true });
+    await push("main", [{ id: "a1", message: "Work" }, { id: "m1", message: "Merge kai-1" }]);
+    expect(await code()).toMatchObject([{ branch: "kai-1", state: "landed" }]);
   });
 
   it("show a commit made straight on main, once", async () => {
@@ -204,5 +216,120 @@ describe("test results", () => {
     for (const id of [6, 8]) answers[`POST /app/hook/deliveries/${id}/attempts`] = {};
     await catchUp({ db, github: createGitHub(fetchGitHub) });
     expect(asked.filter((a) => a.endsWith("/attempts"))).toEqual(["POST /app/hook/deliveries/6/attempts", "POST /app/hook/deliveries/8/attempts"]);
+  });
+});
+
+describe("landing", () => {
+  /** kai-1 is pushed, and GitHub says how it compares with the main branch. */
+  async function branch({ ahead = 1, behind = 0, mainTested = true } = {}) {
+    const w = await world();
+    const { answers, push, call, alice } = w;
+    const runs = (...conclusions: (string | null)[]) => ({ check_runs: conclusions.map((conclusion) => ({ status: conclusion ? "completed" : "in_progress", conclusion })) });
+    /** The branch's newest commit. */
+    const at = (sha: string, how: { ahead?: number; behind?: number; runs?: unknown } = {}) => {
+      answers["GET /repos/acme/app/git/ref/heads/kai-1"] = { object: { sha } };
+      answers[`GET /repos/acme/app/compare/main...${sha}`] = { ahead_by: how.ahead ?? 1, behind_by: how.behind ?? 0 };
+      answers[`GET /repos/acme/app/commits/${sha}/check-runs`] = how.runs ?? runs();
+    };
+    answers["GET /repos/acme/app"] = { default_branch: "main" };
+    answers["GET /repos/acme/app/commits/heads/main/check-runs"] = mainTested ? runs("success") : runs();
+    answers["POST /repos/acme/app/merges"] = { sha: "m1" };
+    answers["DELETE /repos/acme/app/git/refs/heads/kai-1"] = {};
+    at("a1", { ahead, behind, runs: mainTested ? runs("success") : runs() });
+    await push("kai-1", [{ id: "a1", message: "Work" }]);
+    const land = async (landing = true, cookie = alice) => {
+      const res = await call(cookie, "/api/github/land", { id: "acme/app:kai-1", landing });
+      return { status: res.status, ...(await res.json()) };
+    };
+    const merges = () => w.sent.filter((b) => (b as { base?: string }).base);
+    return { ...w, runs, at, land, merges };
+  }
+
+  it("merges what was tested, deletes the branch and finishes the issue", async () => {
+    const { land, merges, asked, push, code, statuses } = await branch();
+    expect(await land()).toMatchObject({ status: 200, change: { state: "landed", sha: "m1" } });
+    expect(merges()).toEqual([{ base: "main", head: "a1", commit_message: "Land kai-1: Work\n\nFixes KAI-1" }]);
+    expect(asked).toContain("DELETE /repos/acme/app/git/refs/heads/kai-1");
+    await push("kai-1", [], { deleted: true });
+    await push("main", [{ id: "a1", message: "Work" }, { id: "m1", message: "Land kai-1: Work\n\nFixes KAI-1" }]);
+    expect(await code()).toMatchObject([{ state: "landed", title: "Work" }]);
+    expect(await statuses()).toEqual(["done", "todo", "todo"]);
+    expect(await land()).toMatchObject({ status: 200 }); // repeating it is harmless
+    expect(merges()).toHaveLength(1);
+  });
+
+  it("brings the branch up to date first, and lands it once its tests pass", async () => {
+    const { land, merges, at, runs, push, checks, code, answers } = await branch({ behind: 2 });
+    answers["POST /repos/acme/app/merges"] = { sha: "u1" };
+    expect(await land()).toMatchObject({ status: 200, change: { state: "open", sha: "u1", checks: "none", title: "Work" } });
+    expect(merges()).toEqual([{ base: "kai-1", head: "main", commit_message: "Merge main into kai-1" }]);
+    at("u1", { ahead: 2, runs: runs(null) });
+    await push("kai-1", [{ id: "u1", message: "Merge main into kai-1" }]); // our own, so it stays wanted
+    await checks("u1", ["in_progress", null]);
+    expect(await code()).toMatchObject([{ state: "open", checks: "running", landing: {} }]);
+    answers["POST /repos/acme/app/merges"] = { sha: "m1" };
+    await checks("u1", ["completed", "success"]);
+    expect(await code()).toMatchObject([{ state: "landed", sha: "m1" }]);
+    expect(merges()).toHaveLength(2);
+  });
+
+  it("waits for tests that haven't started, unless the repository has none", async () => {
+    const waiting = await branch();
+    waiting.at("a1");
+    expect(await waiting.land()).toMatchObject({ change: { state: "open", landing: {} } });
+    expect(waiting.merges()).toEqual([]);
+    expect(await waiting.land(false)).toMatchObject({ change: { landing: null } });
+    await waiting.checks("a1", ["completed", "success"]);
+    expect(await waiting.code()).toMatchObject([{ state: "open" }]);
+
+    const untested = await branch({ mainTested: false });
+    expect(await untested.land()).toMatchObject({ change: { state: "landed" } });
+  });
+
+  it("is called off when tests fail or someone pushes, and tells whoever asked", async () => {
+    const { land, at, runs, checks, push, code, snapshot, login, merges } = await branch();
+    const bob = await login("bob");
+    at("a1", { runs: runs(null) });
+    await land(true, bob);
+    await checks("a1", ["completed", "failure"]);
+    expect(await code()).toMatchObject([{ checks: "failed", landing: null }]);
+    expect((await snapshot(bob)).inbox.items).toMatchObject([{ cause: { problem: "tests" } }]);
+    expect(await land()).toMatchObject({ status: 409, error: "The tests failed on kai-1. Fix them and push, then land it." });
+
+    at("a2", { runs: runs(null) });
+    await push("kai-1", [{ id: "a2", message: "Fix" }]);
+    await land();
+    at("a3", { runs: runs(null) });
+    await push("kai-1", [{ id: "a3", message: "More" }]);
+    expect(await code()).toMatchObject([{ landing: null }]);
+    expect(merges()).toEqual([]);
+  });
+
+  it("says why it can't, and leaves everything as it was", async () => {
+    const { land, at, answers, code, snapshot, merges } = await branch({ behind: 1 });
+    answers["POST /repos/acme/app/merges"] = "conflict";
+    expect(await land()).toMatchObject({ status: 409, error: "kai-1 conflicts with main. Merge main into it, push, then land it." });
+    expect((await snapshot()).inbox.items).toMatchObject([{ cause: { problem: "conflict" } }]);
+    answers["GET /repos/acme/app/git/ref/heads/kai-1"] = { object: { sha: "newer" } };
+    expect(await land()).toMatchObject({ status: 409, error: "Someone just pushed to kai-1. Try again in a minute." });
+    at("a1", { ahead: 0 });
+    expect(await land()).toMatchObject({ status: 409, error: "kai-1 has nothing that isn't on main already." });
+    delete answers["GET /repos/acme/app/installation"];
+    expect(await land()).toMatchObject({ status: 502 });
+    expect(await code()).toMatchObject([{ state: "open", sha: "a1", landing: null }]);
+    expect(merges()).toHaveLength(1);
+  });
+
+  it("is something agents can do", async () => {
+    const { call, alice, app, code } = await branch();
+    const { key } = await (await call(alice, "/api/agents", { name: "helper" })).json();
+    const use = async (args: object) => {
+      const headers = { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json, text/event-stream" };
+      const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "land_branch", arguments: args } });
+      return (await app.request("/mcp", { method: "POST", headers, body })).text();
+    };
+    expect(await use({ issue: "KAI-2" })).toContain("Push one named kai-2 first");
+    expect(await use({ issue: "KAI-1" })).toContain("Landed kai-1 on the main branch of acme/app");
+    expect(await code()).toMatchObject([{ state: "landed" }]);
   });
 });

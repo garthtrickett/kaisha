@@ -29,9 +29,39 @@ export function IssueCode({ client, number }: { client: KaishaClient; number: nu
             )}
             {` · ${c.repo} · ${c.by} · ${when(c.at)}`}
           </div>
+          {c.state === "open" && <Land client={client} change={c} />}
         </li>
       ))}
     </ul>
+  );
+}
+
+function Land({ client, change }: { client: KaishaClient; change: CodeChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const waiting = change.landing !== null;
+  const set = (landing: boolean) => {
+    setBusy(true);
+    setError(null);
+    client
+      .land(change.id, landing)
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="row">
+      {busy ? (
+        <span className="muted small">{waiting ? "One moment…" : "Landing…"}</span>
+      ) : waiting ? (
+        <>
+          <span className="muted small">Lands once its tests pass</span>
+          <button onClick={() => set(false)}>Cancel</button>
+        </>
+      ) : (
+        <button onClick={() => set(true)}>Land</button>
+      )}
+      {error && <span className="error small">{error}</span>}
+    </div>
   );
 }
 
