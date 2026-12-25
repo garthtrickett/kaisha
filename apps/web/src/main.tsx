@@ -2,10 +2,13 @@ import { KaishaClient } from "@kaisha/client";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { VoiceProvider } from "./Calls";
 import { registerServiceWorker } from "./push";
 import "./styles.css";
+import { Voice } from "./voice";
 
 const client = new KaishaClient();
+const voice = new Voice(client);
 void client.start();
 registerServiceWorker();
 
@@ -26,6 +29,8 @@ navigator.serviceWorker?.addEventListener("message", (e: MessageEvent<{ open?: u
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App client={client} />
+    <VoiceProvider value={voice}>
+      <App client={client} />
+    </VoiceProvider>
   </StrictMode>,
 );

@@ -13,6 +13,7 @@ import type { Message, NewIssue, User } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { AgentTag } from "./AgentTag";
 import { UPDATE_URL, useAppUpdate } from "./android";
+import { CallBar, CallCount, Ringing } from "./Calls";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { CodePage } from "./Code";
 import { issueFromMessage } from "./format";
@@ -30,6 +31,7 @@ import { ConfirmSignIn, SignIn } from "./SignIn";
 import { ConversationPage, SupportPage } from "./Support";
 import { useHash } from "./useHash";
 import { useSelector } from "./useSelector";
+import { prepareCalls } from "./voice";
 
 type ClientProp = { client: KaishaClient };
 
@@ -112,45 +114,55 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
     const timer = setTimeout(prepareEditor, 1500); // after what's on screen has loaded
     return () => clearTimeout(timer);
   }, []);
+  const canCall = useSelector(client, (s) => s.calls !== null);
+  useEffect(() => {
+    if (!canCall) return;
+    const timer = setTimeout(prepareCalls, 3000);
+    return () => clearTimeout(timer);
+  }, [canCall]);
 
   const makeIssue = useCallback((m: Message) => setDraft(issueFromMessage(m, (text) => readable(client.getState(), text))), [client]);
   const showThread = hasThread && route.page === "channel";
 
   return (
-    <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
-      <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
-      {route.page === "inbox" ? (
-        <InboxPage client={client} />
-      ) : route.page === "mail" ? (
-        <MailPage client={client} onNew={() => setNewMail(true)} />
-      ) : route.page === "mail-thread" ? (
-        <MailThreadPage key={route.threadId} client={client} threadId={route.threadId} />
-      ) : route.page === "support" ? (
-        <SupportPage client={client} />
-      ) : route.page === "conversation" ? (
-        <ConversationPage key={route.conversationId} client={client} id={route.conversationId} onMakeIssue={setDraft} />
-      ) : route.page === "customers" ? (
-        <CustomersPage client={client} companyId={route.companyId} />
-      ) : route.page === "issues" ? (
-        <IssuesPage client={client} onNew={() => setDraft({})} />
-      ) : route.page === "resources" ? (
-        <ResourcesPage client={client} />
-      ) : route.page === "resource" ? (
-        <ResourcePage key={route.resourceId} client={client} id={route.resourceId} />
-      ) : route.page === "code" ? (
-        <CodePage client={client} />
-      ) : route.page === "issue" ? (
-        <IssuePage client={client} number={route.number} />
-      ) : (
-        <ChannelPane client={client} onMakeIssue={makeIssue} />
-      )}
-      {showThread && <ThreadPane client={client} onMakeIssue={makeIssue} />}
-      {draft && <NewIssueDialog client={client} initial={draft} onClose={() => setDraft(null)} />}
-      {searching && <SearchDialog client={client} onClose={() => setSearching(false)} />}
-      {settings && <SettingsDialog client={client} onClose={() => setSettings(false)} />}
-      {newMail && <NewMailDialog client={client} onClose={() => setNewMail(false)} />}
-      <Notice client={client} />
-      <AppUpdate />
+    <div className="app">
+      <CallBar client={client} />
+      <Ringing client={client} />
+      <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
+        <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
+        {route.page === "inbox" ? (
+          <InboxPage client={client} />
+        ) : route.page === "mail" ? (
+          <MailPage client={client} onNew={() => setNewMail(true)} />
+        ) : route.page === "mail-thread" ? (
+          <MailThreadPage key={route.threadId} client={client} threadId={route.threadId} />
+        ) : route.page === "support" ? (
+          <SupportPage client={client} />
+        ) : route.page === "conversation" ? (
+          <ConversationPage key={route.conversationId} client={client} id={route.conversationId} onMakeIssue={setDraft} />
+        ) : route.page === "customers" ? (
+          <CustomersPage client={client} companyId={route.companyId} />
+        ) : route.page === "issues" ? (
+          <IssuesPage client={client} onNew={() => setDraft({})} />
+        ) : route.page === "resources" ? (
+          <ResourcesPage client={client} />
+        ) : route.page === "resource" ? (
+          <ResourcePage key={route.resourceId} client={client} id={route.resourceId} />
+        ) : route.page === "code" ? (
+          <CodePage client={client} />
+        ) : route.page === "issue" ? (
+          <IssuePage client={client} number={route.number} />
+        ) : (
+          <ChannelPane client={client} onMakeIssue={makeIssue} />
+        )}
+        {showThread && <ThreadPane client={client} onMakeIssue={makeIssue} />}
+        {draft && <NewIssueDialog client={client} initial={draft} onClose={() => setDraft(null)} />}
+        {searching && <SearchDialog client={client} onClose={() => setSearching(false)} />}
+        {settings && <SettingsDialog client={client} onClose={() => setSettings(false)} />}
+        {newMail && <NewMailDialog client={client} onClose={() => setNewMail(false)} />}
+        <Notice client={client} />
+        <AppUpdate />
+      </div>
     </div>
   );
 }
@@ -272,6 +284,7 @@ function Sidebar({
               className={`channel ${c.id === activeId ? "active" : ""} ${u ? "unread" : ""}`}
             >
               <span># {c.name}</span>
+              <CallCount client={client} channelId={c.id} />
               {u && u.mentions > 0 && <span className="badge">{u.mentions}</span>}
             </a>
           );
@@ -309,6 +322,7 @@ function Person({
       <span>
         {name} <AgentTag client={client} user={user} />
       </span>
+      {dm && <CallCount client={client} channelId={dm.id} />}
       {count > 0 && <span className="badge">{count}</span>}
     </button>
   );

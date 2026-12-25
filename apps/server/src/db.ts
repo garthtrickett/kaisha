@@ -410,6 +410,22 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (resource_id, user_id)
   );
   `,
+  `
+  CREATE TABLE calls (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id),
+    -- Says that it started, and once it's over how long it was.
+    message_id TEXT NOT NULL REFERENCES messages(id),
+    started_by TEXT NOT NULL REFERENCES users(id),
+    version INTEGER NOT NULL DEFAULT 1,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    -- User ids: who's in it now, and who has been.
+    present TEXT NOT NULL DEFAULT '[]',
+    joined TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE UNIQUE INDEX calls_open ON calls (channel_id) WHERE ended_at IS NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

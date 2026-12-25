@@ -8,6 +8,7 @@ import { parseMailboxes } from "./email";
 import { dockerMedia } from "./files";
 import { createMailer } from "./mail";
 import { startServer } from "./server";
+import { liveKit } from "./voice";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dbPath = resolve(process.env.KAISHA_DB ?? resolve(here, "../../../data/kaisha.db"));
@@ -25,6 +26,13 @@ if (!allowedEmails.length && !devLogin) {
 const { KAISHA_ALARM_COMMAND: alarmCommand, KAISHA_ALARM_EMAIL: alarmEmail } = process.env;
 const alarm: Alarm | null = alarmCommand && alarmEmail ? { email: alarmEmail, ring: alarmProgram(alarmCommand), waitMs: 10_000 } : null;
 
+// Kaisha asks LiveKit at one address, and browsers reach it through another.
+const { KAISHA_LIVEKIT_KEY: livekitKey, KAISHA_LIVEKIT_SECRET: livekitSecret, KAISHA_LIVEKIT_URL: livekitUrl } = process.env;
+const voice =
+  livekitKey && livekitSecret && livekitUrl
+    ? liveKit({ url: livekitUrl, api: process.env.KAISHA_LIVEKIT_API ?? "http://127.0.0.1:7880", key: livekitKey, secret: livekitSecret })
+    : null;
+
 const { port } = await startServer({
   db: openDb(dbPath),
   port: Number(process.env.PORT ?? 8787),
@@ -40,6 +48,7 @@ const { port } = await startServer({
     hint: process.env.KAISHA_SUPPORT_HINT ?? "",
   },
   alarm,
+  voice,
   mailboxes: parseMailboxes(process.env.KAISHA_MAILBOXES),
   webDist: resolve(here, "../../web/dist"),
 });

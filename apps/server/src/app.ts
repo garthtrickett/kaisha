@@ -7,6 +7,7 @@ import { requireUser, signedIn, viewerFor } from "./access";
 import { agentRoutes } from "./agents";
 import { authRoutes, listUsers, meRoutes, type AuthDeps, type AuthedEnv, type Viewer } from "./auth";
 import { canSeeMessage, changeStoredMessage, chatRoutes, listChannels, messagesById, unreadFor, type ChatDeps } from "./chat";
+import { createCalls, type CallDeps } from "./calls";
 import { followInbox, mailRoutes, type MailGateway } from "./email";
 import { fileRoutes, mediaWork, type MediaTools } from "./files";
 import { githubRoutes, listCode, listRepos, type GitHubDeps } from "./github";
@@ -24,7 +25,7 @@ import { backlog, currentSeq } from "./sync";
 /** Under a minute, so nothing in between gives up on the connection first. */
 const MAX_WAIT_S = 50;
 
-export type AppDeps = AuthDeps & Omit<ChatDeps, "onMessage"> & SupportDeps & GitHubDeps & AlertDeps & { mail: MailGateway; media: MediaTools | null };
+export type AppDeps = AuthDeps & Omit<ChatDeps, "onMessage"> & SupportDeps & GitHubDeps & AlertDeps & Pick<CallDeps, "voice"> & { mail: MailGateway; media: MediaTools | null };
 
 export function createApp(deps: AppDeps) {
   const { db, live, filesDir, media } = deps;
@@ -35,6 +36,8 @@ export function createApp(deps: AppDeps) {
     announce: ({ kind, messageId }, write) => (kind === "chat" ? changeStoredMessage : changeSupportMessage)(db, live, messageId, write),
   });
   const alerts = createAlerts(deps);
+  const chat: ChatDeps = { ...deps, onMessage: alerts.arrived };
+  const calls = createCalls({ ...chat, voice: deps.voice });
   const app = new Hono<AuthedEnv>();
 
   app.onError((err, c) => {
@@ -95,6 +98,7 @@ export function createApp(deps: AppDeps) {
       code: listCode(db),
       repos: listRepos(db),
       alerts: alerts.listFor(me)?.slice() ?? null,
+      calls: calls.listFor(me.id),
       seq: currentSeq(db),
     });
   });
@@ -126,7 +130,8 @@ export function createApp(deps: AppDeps) {
   app.route("/api/alerts", alerts.routes);
   app.route("/api/resources", resourceRoutes(deps));
   app.route("/api/mentions", mentionRoutes(deps));
-  app.route("/api", chatRoutes({ ...deps, onMessage: alerts.arrived }));
+  app.route("/api", chatRoutes(chat));
+  app.route("/api", calls.routes);
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
   app.route("/mcp", mcpRoutes({ db, appUrl: deps.appUrl, request: (path, init) => app.request(path, init) }));
   // Agents look here for a way to sign in. There's none, and the web app's page would confuse them.

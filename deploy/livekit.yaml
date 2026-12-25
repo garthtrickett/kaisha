@@ -1,0 +1,15 @@
+# LiveKit carries the sound of calls. Its keys come from ~/.config/kaisha/livekit.env.
+port: 7880
+# Browsers come in through nginx, which only lets them connect to calls (see nginx.conf).
+bind_addresses: ["127.0.0.1"]
+rtc:
+  # Sound goes straight to these, so the firewall has to let them through: 7882/udp, and 7881/tcp
+  # for networks without UDP.
+  udp_port: 7882
+  tcp_port: 7881
+  use_external_ip: true
+room:
+  # Kaisha makes the room for each call, so nobody can open one for themselves.
+  auto_create: false
+logging:
+  level: info

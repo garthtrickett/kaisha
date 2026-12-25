@@ -99,4 +99,7 @@ Back up the database and the uploads folder together.
 | `KAISHA_DB` | Database file. Defaults to `data/kaisha.db`. |
 | `KAISHA_FILES` | Folder for uploads. Defaults to `files` next to the database. |
 | `PORT`, `HOST` | Where the server listens. Defaults to `127.0.0.1:8787`. |
+| `KAISHA_LIVEKIT_URL` | For voice calls: where browsers reach your [LiveKit](https://docs.livekit.io/transport/self-hosting/) server, like `wss://kaisha.example.com/livekit`. `deploy` has the setup we use. |
+| `KAISHA_LIVEKIT_KEY`, `KAISHA_LIVEKIT_SECRET` | Its API key and secret. Without these nobody can be called. |
+| `KAISHA_LIVEKIT_API` | Where Kaisha itself reaches it. Defaults to `http://127.0.0.1:7880`. |
 | `KAISHA_DEV_LOGIN` | `1` lets anyone sign in as any name. Never set this in production. |

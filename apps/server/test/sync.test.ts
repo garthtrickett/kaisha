@@ -59,6 +59,7 @@ describe("live sync over WebSocket", () => {
       support: { name: "Support", hint: "" },
       media: null,
       alarm: null,
+      voice: null,
       sendMail: async () => {},
       filesDir: tempDir(),
     });

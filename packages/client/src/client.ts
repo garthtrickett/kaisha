@@ -19,6 +19,7 @@ import {
   CustomerResponse,
   InboxItemResponse,
   IssueResponse,
+  JoinCallResponse,
   MailThreadResponse,
   MailThreadsResponse,
   MentionsResponse,
@@ -465,6 +466,18 @@ export class KaishaClient {
     const { channel } = await this.api("/api/dms", ChannelResponse, { method: "POST", body: { userId } });
     this.present({ type: "channel", channel });
     return channel;
+  }
+
+  /** Starts the call in a channel, or joins the one there is. Returns how to connect to it. */
+  async joinCall(channelId: string): Promise<JoinCallResponse> {
+    const joined = await this.api(`/api/channels/${enc(channelId)}/call`, JoinCallResponse, { method: "POST" });
+    this.present({ type: "call", call: joined.call });
+    return joined;
+  }
+
+  /** Hangs up, or turns down a call that's ringing. */
+  async leaveCall(callId: string): Promise<void> {
+    await this.api(`/api/calls/${enc(callId)}/leave`, z.unknown(), { method: "POST" });
   }
 
   async createIssue(input: NewIssue): Promise<Issue> {

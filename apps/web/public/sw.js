@@ -19,6 +19,8 @@ self.addEventListener("push", (e) => {
       await self.registration.showNotification(n.title, {
         body: n.body,
         tag: n.tag,
+        // Someone is calling.
+        ...(n.isUrgent && { requireInteraction: true, vibrate: [600, 300, 600, 300, 600, 300, 600] }),
         renotify: true,
         icon: "/icon-192.png",
         data: { url: n.url },

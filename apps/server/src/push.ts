@@ -6,7 +6,8 @@ import type { AuthedEnv } from "./auth";
 import type { Db } from "./db";
 import { parseBody } from "./http";
 
-export type Notification = Readonly<{ title: string; body: string; url: string; tag: string }>;
+/** An urgent one wakes a sleeping phone, and stays until it's seen: someone is waiting. */
+export type Notification = Readonly<{ title: string; body: string; url: string; tag: string; isUrgent?: boolean }>;
 /** The start of a text, as long as phones show. */
 export const excerpt = (text: string): string => (text.length > 200 ? `${text.slice(0, 199)}…` : text);
 
@@ -40,7 +41,7 @@ export function createNotify(db: Db, appUrl: string): Notify {
         sendNotification(
             { endpoint: s.endpoint, keys: JSON.parse(s.keys) as { p256dh: string; auth: string } },
             payload,
-            { vapidDetails: { subject, ...keys }, TTL: 24 * 60 * 60, timeout: 10_000 },
+            { vapidDetails: { subject, ...keys }, TTL: 24 * 60 * 60, timeout: 10_000, ...(notification.isUrgent && { urgency: "high" }) },
           )
           .catch((err: { statusCode?: number; message?: string }) => {
             // The browser unsubscribed or was uninstalled.
