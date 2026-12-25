@@ -12,6 +12,7 @@ import type { MediaTools } from "../src/files";
 import type { MailGateway, OutgoingEmail, SendResult } from "../src/email";
 import type { Mail } from "../src/mail";
 import type { Notification } from "../src/push";
+import type { Voice } from "../src/voice";
 import type { Broadcaster, Recorded } from "../src/sync";
 
 export function tempDir(): string {
@@ -28,7 +29,7 @@ export const noTools: MediaTools = {
   shrink: async () => Buffer.from("small"),
 };
 
-export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools; alarm?: Alarm } = {}) {
+export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; github?: typeof fetch; media?: MediaTools; alarm?: Alarm; voice?: Voice } = {}) {
   const db: Db = openDb(":memory:");
   ensureDefaultChannel(db);
   const frames: SyncFrame[] = [];
@@ -63,6 +64,7 @@ export function setup(opts: { devLogin?: boolean; allowedEmails?: string[]; gith
     github: createGitHub(opts.github ?? (async () => new Response("{}", { status: 404 }))),
     media: opts.media ?? null,
     alarm: opts.alarm ?? null,
+    voice: opts.voice ?? null,
     filesDir,
     devLogin: opts.devLogin ?? true,
     appUrl: "http://kaisha.test",

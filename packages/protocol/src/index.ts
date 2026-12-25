@@ -108,6 +108,21 @@ export const Message = z.object({
 });
 export type Message = z.infer<typeof Message>;
 
+/** People talking in a channel or a direct conversation, which has one call at a time. */
+export const Call = z.object({
+  id: z.string(),
+  version: z.number(),
+  channelId: z.string(),
+  startedBy: z.string(),
+  startedAt: z.number(),
+  /** Ids of who's in it now. */
+  present: z.array(z.string()),
+  /** Ids of everyone who has been in it. */
+  joined: z.array(z.string()),
+  endedAt: z.number().nullable(),
+});
+export type Call = z.infer<typeof Call>;
+
 export const ISSUE_PREFIX = "KAI";
 
 export const IssueStatus = z.enum(["backlog", "todo", "in_progress", "done", "canceled"]);
@@ -556,6 +571,9 @@ export const MessageResponse = z.object({ message: Message });
 export const IssueResponse = z.object({ issue: Issue });
 export const ResourceResponse = z.object({ resource: Resource });
 export const InboxItemResponse = z.object({ item: InboxItem });
+/** Where to connect with a LiveKit client, and what lets this person in. It has to be used within a minute. */
+export const JoinCallResponse = z.object({ call: Call, url: z.string(), token: z.string() });
+export type JoinCallResponse = z.infer<typeof JoinCallResponse>;
 export const AlertsResponse = z.object({ alerts: z.array(z.string()) });
 export const PushKeyResponse = z.object({ key: z.string() });
 export const AttachmentResponse = z.object({ attachment: Attachment });
@@ -633,6 +651,8 @@ export const Snapshot = z.object({
   repos: z.array(CodeRepo).default([]),
   /** The channels that ring this person's phone, or null if there's no phone to ring. */
   alerts: z.array(z.string()).nullable().default(null),
+  /** The calls going on, or null where calls aren't set up. */
+  calls: z.array(Call).nullable().default(null),
   /** Last event in the log when this snapshot was taken. */
   seq: z.number(),
 });
@@ -669,6 +689,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("repo.saved"), repo: CodeRepo }),
   /** Every channel that rings their phone. Sent only to that person. */
   z.object({ type: z.literal("alerts.changed"), channelIds: z.array(z.string()) }),
+  /** Someone started, joined or left a call, or it ended. */
+  z.object({ type: z.literal("call.changed"), call: Call }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 

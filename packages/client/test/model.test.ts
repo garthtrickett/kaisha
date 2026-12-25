@@ -1,4 +1,4 @@
-import type { InboxItem, Issue, MailMessage, Message, Snapshot, TeamInboxItem } from "@kaisha/protocol";
+import type { Call, InboxItem, Issue, MailMessage, Message, Snapshot, TeamInboxItem } from "@kaisha/protocol";
 import { describe, expect, it } from "vitest";
 import {
   initialState,
@@ -6,7 +6,10 @@ import {
   present,
   selectInbox,
   selectInboxUnread,
+  selectCall,
+  selectCanCall,
   selectIssue,
+  selectRinging,
   selectThread,
   selectTimeline,
   type Change,
@@ -27,7 +30,7 @@ const snapshot: Snapshot = {
   issues: [],
   unread: {},
   inbox: { items: [], messages: [] },
-  mailbox: null, companies: [], contacts: [], conversations: [], resources: [], code: [], repos: [], alerts: null,
+  mailbox: null, companies: [], contacts: [], conversations: [], resources: [], code: [], repos: [], alerts: null, calls: null,
   seq: 10,
 };
 
@@ -380,5 +383,38 @@ describe("nextActions", () => {
       { kind: "load-thread", channelId: "c1", parentId: "a1" },
       { kind: "send", clientId: "p1" },
     ]);
+  });
+});
+
+describe("calls", () => {
+  const dm = { id: "d1", name: "dm", members: [me.id, other.id], createdAt: 0 };
+  const bot = { ...other, id: "bot", agentOf: me.id };
+  const call: Call = { id: "k1", version: 1, channelId: "d1", startedBy: other.id, startedAt: 0, present: [other.id], joined: [other.id], endedAt: null };
+  const base: Proposal[] = [
+    { type: "snapshot", snapshot: { ...snapshot, users: [me, other, bot], channels: [...snapshot.channels, dm], calls: [] } },
+    { type: "status", status: "online" },
+  ];
+  const changed = (over: Partial<Call> = {}): Proposal => ({ type: "call", call: { ...call, ...over } });
+
+  it("ring until they're answered, turned down or over", () => {
+    expect(selectRinging(run(...base, changed()))?.id).toBe("k1");
+    expect(selectRinging(run(...base, changed(), changed({ version: 2, joined: [other.id, me.id] })))).toBeNull();
+    expect(selectRinging(run(...base, changed(), changed({ version: 2, endedAt: 1 })))).toBeNull();
+    expect(selectRinging(run(...base, changed(), { type: "status", status: "offline" }))).toBeNull();
+    expect(selectRinging(run(...base, changed({ startedBy: me.id })))).toBeNull();
+    expect(selectRinging(run(...base, changed({ channelId: "c1" })))).toBeNull(); // channels don't ring
+  });
+
+  it("don't come back when an older version arrives late", () => {
+    expect(selectCall(run(...base, changed({ version: 3, endedAt: 1 }), changed({ version: 1 })), "d1")).toBeNull();
+  });
+
+  it("are for people, where this server has them", () => {
+    const s = run(...base);
+    expect(selectCanCall(s, dm)).toBe(true);
+    expect(selectCanCall(s, snapshot.channels[0]!)).toBe(true);
+    expect(selectCanCall(s, { ...dm, members: [me.id, bot.id] })).toBe(false);
+    expect(selectCanCall(s, { ...dm, members: [me.id] })).toBe(false);
+    expect(selectCanCall(run({ type: "snapshot", snapshot }), dm)).toBe(false);
   });
 });

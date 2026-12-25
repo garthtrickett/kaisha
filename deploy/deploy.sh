@@ -27,6 +27,17 @@ systemctl --user daemon-reload
 systemctl --user enable -q kaisha.service kaisha-backup.timer
 systemctl --user restart kaisha.service kaisha-backup.timer
 
+# Calls are optional too. LiveKit only restarts when its setup changed, as that cuts off whoever is talking.
+if [ -f ~/.config/kaisha/livekit.env ]; then
+  if ! cmp -s deploy/livekit.yaml "$home/livekit.yaml" || ! cmp -s deploy/kaisha-livekit.service "$units/kaisha-livekit.service"; then
+    cp deploy/livekit.yaml "$home/"
+    cp deploy/kaisha-livekit.service "$units/"
+    systemctl --user daemon-reload
+    systemctl --user enable -q kaisha-livekit.service
+    systemctl --user restart kaisha-livekit.service
+  fi
+fi
+
 # The agent on duty is optional: it runs once its settings exist.
 if [ -f ~/.config/kaisha/agent/env ]; then
   cp deploy/kaisha-agent.service "$units/"

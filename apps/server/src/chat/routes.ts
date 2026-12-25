@@ -14,13 +14,11 @@ import { Hono } from "hono";
 import { activeUsers, type AuthedEnv } from "../auth";
 import { transaction, type Db } from "../db";
 import { searchThreads } from "../email";
-import { attachFiles, removeFromDisk, unattachable } from "../files";
+import { removeFromDisk, unattachable } from "../files";
 import { HttpError, parseBody } from "../http";
-import { newId } from "../id";
-import { deliver } from "../inbox";
-import { idsNamed, withNames } from "../names";
-import type { Notification, Notify } from "../push";
+import { idsNamed } from "../names";
 import { recordEvent, type Broadcaster } from "../sync";
+import { postMessage, type PostDeps } from "./post";
 import {
   changeMessage,
   channelByName,
@@ -39,23 +37,16 @@ import {
   changeProblem,
   clampLimit,
   ftsQuery,
-  inboxEntry,
-  notificationFor,
-  notifyTargets,
   replyProblem,
   toPage,
 } from "./rules";
 
-export interface ChatDeps {
-  db: Db;
-  live: Broadcaster;
-  notify: Notify;
+export interface ChatDeps extends PostDeps {
   filesDir: string;
-  /** Told of every new message, with who was notified of it. */
-  onMessage: (message: Message, notification: Notification, notified: readonly string[]) => void;
 }
 
-export function chatRoutes({ db, live, notify, filesDir, onMessage }: ChatDeps) {
+export function chatRoutes(deps: ChatDeps) {
+  const { db, live, filesDir } = deps;
   function needChannel(id: string, userId: string): StoredChannel {
     const channel = channelFor(db, id, userId);
     if (!channel) throw new HttpError(404, "Channel not found");
@@ -159,37 +150,7 @@ export function chatRoutes({ db, live, notify, filesDir, onMessage }: ChatDeps) 
         throw new HttpError(400, "An attachment is missing. Try adding it again.");
       }
 
-      const id = newId();
-      const mentions = mentionedUserIds(req.body, activeUsers(db)).filter(
-        (u) => !channel.members || channel.members.includes(u),
-      );
-      const threadUserIds = parent ? [parent.authorId, ...replies(db, parent.id).map((r) => r.authorId)] : [];
-      const { message, targets, recorded } = transaction(db, () => {
-        db.prepare(
-          `INSERT INTO messages (id, channel_id, author_id, body, parent_id, client_id, mentions, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(id, channel.id, author.id, req.body, parentId, req.clientId, JSON.stringify(mentions), Date.now());
-        attachFiles(db, req.attachmentIds, { kind: "chat", messageId: id });
-        const message = getMessage(db, id)!;
-        const targets = notifyTargets({
-          message,
-          members: channel.members,
-          watchers: channel.watchers,
-          threadUserIds,
-        });
-        const recorded = [
-          recordEvent(db, { type: "message.created", message }, channel.members),
-          ...targets.map((userId) => deliver(db, inboxEntry(message, channel, userId))),
-        ];
-        return { message, targets, recorded };
-      });
-      recorded.forEach((r) => live.broadcast(r));
-      // The parent's reply count changed; `message` is already stored, so this only announces it.
-      if (parentId) changeMessage(db, live, channel, parentId, () => {});
-
-      const notification = notificationFor(message, author.name, channel, (text) => withNames(db, text));
-      notify(targets, notification);
-      onMessage(message, notification, targets);
+      const message = postMessage(deps, channel, author, { body: req.body, clientId: req.clientId, parent, attachmentIds: req.attachmentIds });
       return c.json({ message }, 201);
     })
 

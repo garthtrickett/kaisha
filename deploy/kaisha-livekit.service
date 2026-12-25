@@ -1,0 +1,13 @@
+[Unit]
+Description=LiveKit, for calls in Kaisha
+After=network-online.target
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f kaisha-livekit
+ExecStart=/usr/bin/docker run --rm --name kaisha-livekit --network host --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --env-file %h/.config/kaisha/livekit.env -v %h/.local/share/kaisha/livekit.yaml:/livekit.yaml:ro livekit/livekit-server:v1.14.1 --config /livekit.yaml
+ExecStop=/usr/bin/docker stop -t 5 kaisha-livekit
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

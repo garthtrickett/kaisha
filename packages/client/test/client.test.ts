@@ -4,7 +4,7 @@ import { KaishaClient } from "../src/client";
 import { selectAlert, selectSupportMessages, selectTimeline } from "../src/model";
 
 const me = { id: "me", name: "me", createdAt: 0, agentOf: null, removed: false };
-const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], resources: [], code: [], repos: [], alerts: null, seq: 0 };
+const snapshot: Snapshot = { me, users: [me], channels: [{ id: "c1", name: "general", members: null, createdAt: 0 }], issues: [], unread: {}, inbox: { items: [], messages: [] }, mailbox: null, companies: [], contacts: [], conversations: [], resources: [], code: [], repos: [], alerts: null, calls: null, seq: 0 };
 
 const msg = (id: string, over: Partial<Message> = {}): Message => ({
   id,

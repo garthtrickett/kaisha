@@ -10,6 +10,7 @@ import {
 } from "@kaisha/client";
 import type { Message } from "@kaisha/protocol";
 import { useLayoutEffect, useRef } from "react";
+import { CallButton, CallStrip } from "./Calls";
 import { Composer } from "./Composer";
 import { Row, Timeline, useTarget } from "./Messages";
 import { useSelector } from "./useSelector";
@@ -28,7 +29,9 @@ export function ChannelPane({ client, onMakeIssue }: Props) {
         </a>
         <span className="grow">{title}</span>
         <AlertSwitch client={client} channelId={channel.id} />
+        <CallButton client={client} channel={channel} />
       </header>
+      <CallStrip client={client} channelId={channel.id} />
       <Timeline
         key={channel.id}
         client={client}

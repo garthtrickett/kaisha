@@ -11,7 +11,7 @@ Web: React + Vite. npm workspaces:
 ```
 packages/protocol   zod schemas shared by server and clients (the wire contract)
 packages/client     UI-free client: pure SAM model + impure shell (HTTP, WebSocket)
-apps/server         vertical slices: alerts, auth, agents, chat, email, files, github, issues, inbox, mentions, resources, support, push, sync
+apps/server         vertical slices: alerts, auth, agents, calls, chat, email, files, github, issues, inbox, mentions, resources, support, push, sync
 apps/agent          an agent on duty: waits for its inbox, asks Claude, posts the answer
 apps/android        the Android app: a shell around the web app
 apps/web            React UI that renders from the client's state, and the customers' support page
@@ -138,6 +138,20 @@ Issue descriptions and resources (`resources.ts`, the team's documents) are Mark
 `alerts.ts` rings one person's phone, like an alarm, for new messages in the channels and chats
 they switch on. `KAISHA_ALARM_COMMAND` is what rings and `KAISHA_ALARM_EMAIL` is whose phone it
 is; nobody else sees the switch. It waits 10 seconds and stays quiet if the message was read.
+
+## Calls
+
+`calls.ts` lets people talk in a channel or direct conversation, which has one call at a time. LiveKit
+carries the sound (`voice.ts` on the server, another in `apps/web`), on our own server.
+
+- **LiveKit knows who is there, we decide what it means.** While a call is on we ask it every 2 seconds.
+  Someone whose connection drops gets 20 seconds to come back. Calls go on while Kaisha restarts.
+- **A call is also a message**, which says it started and later how long it was, or that it was missed.
+  So the inbox, notifications and alerts need nothing of their own for calls.
+- Direct calls ring for a minute, and end for both when one hangs up. Channels don't ring.
+- LiveKit makes no rooms by itself, a token works for a minute, and nginx only passes on `/livekit/rtc`.
+- It runs once `~/.config/kaisha/livekit.env` exists, and a deploy only restarts it if its setup
+  changed. Without `KAISHA_LIVEKIT_*`, as in `npm run dev`, nobody can be called. Tests pass `setup({ voice })`.
 
 ## Email
 

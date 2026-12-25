@@ -6,6 +6,7 @@
 import {
   refName,
   type Attachment,
+  type Call,
   type Channel,
   type CodeChange,
   type CodeRepo,
@@ -123,6 +124,8 @@ export type State = Readonly<{
   unread: Readonly<Record<string, Unread>>;
   /** The channels that ring the user's phone, or null if theirs can't be rung. */
   alerts: readonly string[] | null;
+  /** Calls by id, also ones that ended meanwhile, or null where nobody can be called. */
+  calls: Readonly<Record<string, Call>> | null;
   /** The channel, conversation or issue discussion on screen. */
   activeChannelId: string | null;
   openThreadId: string | null;
@@ -165,6 +168,7 @@ export const initialState: State = {
   changes: [],
   unread: {},
   alerts: null,
+  calls: null,
   activeChannelId: null,
   openThreadId: null,
   targetId: null,
@@ -183,6 +187,7 @@ export type Proposal =
   | { type: "message"; message: Message }
   | { type: "channel"; channel: Channel }
   | { type: "issue"; issue: Issue }
+  | { type: "call"; call: Call }
   | { type: "inbox"; item: InboxItem }
   | { type: "mail"; threadId: string; messages: readonly MailMessage[] }
   | { type: "mail.opened"; threadId: string | null }
@@ -244,6 +249,7 @@ export function present(state: State, p: Proposal): State {
         issues: byId(p.snapshot.issues),
         unread: p.snapshot.unread,
         alerts: p.snapshot.alerts,
+        calls: p.snapshot.calls && byId(p.snapshot.calls),
         inbox: byId(p.snapshot.inbox.items),
         mailbox: p.snapshot.mailbox,
         code: byId(p.snapshot.code),
@@ -301,6 +307,9 @@ export function present(state: State, p: Proposal): State {
 
     case "issue":
       return acceptIssue(state, p.issue);
+
+    case "call":
+      return applyEvent(state, { type: "call.changed", call: p.call });
 
     case "inbox":
       return acceptItem(state, p.item);
@@ -464,6 +473,10 @@ function applyEvent(state: State, event: ServerEvent): State {
       return markRead(state, event.channelId);
     case "alerts.changed":
       return { ...state, alerts: event.channelIds };
+    case "call.changed": {
+      const { call } = event;
+      return { ...state, calls: { ...state.calls, [call.id]: newest(state.calls?.[call.id], call) } };
+    }
     case "issue.created":
     case "issue.updated":
       return acceptIssue(state, event.issue);
@@ -703,6 +716,24 @@ export function channelTitle(s: State, channel: Channel): string {
   const other = channel.members.find((id) => id !== s.me?.id);
   return other ? (s.users[other]?.name ?? "Unknown") : `${s.me?.name} (you)`;
 }
+
+const openCalls = (s: State): readonly Call[] => Object.values(s.calls ?? {}).filter((c) => c.endedAt === null);
+
+/** The call going on in a channel or direct conversation. */
+export const selectCall = (s: State, channelId: string): Call | null => openCalls(s).find((c) => c.channelId === channelId) ?? null;
+
+/** Whether someone could be talked to there: not alone, nor with an agent. */
+export function selectCanCall(s: State, channel: Channel): boolean {
+  if (!s.calls) return false;
+  return !channel.members || channel.members.some((id) => id !== s.me?.id && s.users[id]?.agentOf === null);
+}
+
+/** Someone calling the user directly, whom they haven't answered on any device. */
+export const selectRinging = (s: State): Call | null => {
+  const myId = s.me?.id;
+  if (!myId || s.status !== "online") return null; // it may have ended without us hearing of it
+  return openCalls(s).find((c) => s.channels[c.channelId]?.members && c.startedBy !== myId && !c.joined.includes(myId)) ?? null;
+};
 
 const pendingMessages = (s: State): readonly PendingMessage[] => s.outbox.filter((p) => "channelId" in p);
 

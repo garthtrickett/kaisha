@@ -69,7 +69,8 @@ kbd { font: inherit; font-size: 11px; opacity: 0.8; }
 .login .dev { border-top: 1px solid var(--border); padding-top: 14px; }
 
 /* Layout */
-.workspace { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100dvh; }
+.app { display: flex; flex-direction: column; height: 100dvh; }
+.workspace { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .workspace.with-thread { grid-template-columns: 240px minmax(0, 1fr) minmax(300px, 380px); }
 .sidebar {
   display: flex; flex-direction: column; background: var(--bg-side);
@@ -324,6 +325,29 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
   background: var(--fg); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 24px #0004;
 }
 .notice a { color: inherit; font-weight: 600; }
+
+/* Calls */
+.call-bar { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 12px 5px 16px; background: light-dark(#e3f6ea, #16301f); border-bottom: 1px solid var(--border); }
+.call-bar a { color: inherit; font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-bar time { font-variant-numeric: tabular-nums; }
+.talkers { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.talker { flex: none; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; font-size: 12px; background: var(--bg); }
+.talker.speaking { border-color: #22c55e; box-shadow: 0 0 0 1px #22c55e; }
+.call-bar button, .ringing button { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.call-bar .mute { min-width: 74px; }
+.call-bar .mute.on { background: var(--fg); color: var(--bg); }
+.call-bar .hang-up { background: #c81e1e; border-color: #c81e1e; color: white; }
+.call-strip { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: light-dark(#e3f6ea, #16301f); border-bottom: 1px solid var(--border); }
+.call-strip .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-strip svg, .ringing svg { flex: none; }
+.call-count { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding-right: 4px; color: light-dark(#15803d, #4ade80); font-size: 12px; }
+.ringing {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6;
+  display: flex; align-items: center; gap: 10px; width: 400px; max-width: calc(100vw - 20px); padding: 12px 12px 12px 16px;
+  background: var(--bg); border: 2px solid #22c55e; border-radius: 12px; box-shadow: 0 8px 32px #0005;
+}
+.ringing .grow { min-width: 0; overflow-wrap: anywhere; }
+.ringing button.primary { background: #15803d; border-color: #15803d; }
 
 /* Phones: one screen at a time */
 /* Markdown: as it reads, and while it's written */
