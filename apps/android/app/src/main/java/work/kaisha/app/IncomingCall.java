@@ -11,6 +11,8 @@ import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 import androidx.annotation.RequiresPermission;
 import androidx.core.app.NotificationCompat;
@@ -71,7 +73,17 @@ final class IncomingCall {
             .build();
         call.flags |= Notification.FLAG_INSISTENT; // keeps ringing
         manager.notify(tag, id, call);
+        // Android 14 drops the first notification after the app was installed or updated, without telling us.
+        SystemClock.sleep(500); // the browser calls us on a thread of its own
+        if (!isShown(context, tag)) manager.notify(tag, id, call);
         return true;
+    }
+
+    private static boolean isShown(Context context, String tag) {
+        for (StatusBarNotification shown : context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (tag.equals(shown.getTag())) return true;
+        }
+        return false;
     }
 
     static void stop(Context context, String tag, int id) {

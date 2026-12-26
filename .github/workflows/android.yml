@@ -43,7 +43,11 @@ jobs:
   open:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ring, answer]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,11 +68,11 @@ jobs:
           arch: x86_64
           script: |
             bash apps/android/opens.sh kaisha.apk
-            node apps/android/rings.mjs
+            node apps/android/rings.mjs ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens
+          name: screens-${{ matrix.part }}
           path: screens
           retention-days: 7
 
