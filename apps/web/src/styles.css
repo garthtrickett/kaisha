@@ -334,8 +334,19 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
 .talker { flex: none; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; font-size: 12px; background: var(--bg); }
 .talker.speaking { border-color: #22c55e; box-shadow: 0 0 0 1px #22c55e; }
 .call-bar button, .ringing button { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
-.call-bar .mute { min-width: 74px; }
-.call-bar .mute.on { background: var(--fg); color: var(--bg); }
+.call-bar .switch { display: grid; place-items: center; min-width: 40px; height: 34px; padding: 0 8px; }
+.call-bar .switch.off { color: var(--muted); }
+.call-bar .share.on { background: var(--fg); color: var(--bg); }
+.call-stage { position: relative; flex: none; display: flex; justify-content: center; gap: 8px; height: 38dvh; padding: 8px; background: #111114; }
+.call-stage.large { flex: 1; height: auto; min-height: 0; }
+.call-stage.large ~ .workspace { display: none; }
+.tile { position: relative; flex: 1; min-width: 0; margin: 0; overflow: hidden; border-radius: 8px; background: #24242a; }
+.tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tile.screen { flex: 4; }
+.tile.screen video { object-fit: contain; }
+.tile.mirrored video { transform: scaleX(-1); }
+.tile figcaption { position: absolute; left: 8px; bottom: 8px; padding: 1px 8px; border-radius: 4px; background: #000a; color: white; font-size: 12px; }
+.resize { position: absolute; top: 14px; right: 14px; padding: 4px 10px; border: 0; border-radius: 6px; background: #000a; color: white; }
 .call-bar .hang-up { background: #c81e1e; border-color: #c81e1e; color: white; }
 .call-strip { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: light-dark(#e3f6ea, #16301f); border-bottom: 1px solid var(--border); }
 .call-strip .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -426,6 +437,12 @@ dialog.search { margin-top: 12vh; padding: 0; gap: 0; overflow: hidden; }
   .sidebar, .pane.thread { border: 0; }
   .channel { padding: 10px 8px; font-size: 16px; }
   .back { display: block; }
+  .call-bar { gap: 6px; padding-left: 12px; }
+  .call-bar .talkers { flex: 1 1 0; }
+  .call-stage { flex-wrap: wrap; }
+  .call-stage .tile { flex: 1 1 calc(50% - 4px); min-height: 0; }
+  .call-stage.large .tile { flex-basis: 100%; }
+  .call-stage.with-screen .screen { flex-basis: 100%; }
   /* iOS zooms into any field with smaller text. */
   input, textarea, select { font-size: 16px !important; }
   .issue-row .chip, .resource kbd { display: none; }

@@ -13,7 +13,7 @@ import type { Message, NewIssue, User } from "@kaisha/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { AgentTag } from "./AgentTag";
 import { UPDATE_URL, useAppUpdate } from "./android";
-import { CallBar, CallCount, Ringing } from "./Calls";
+import { CallBar, CallCount, CallStage, Ringing } from "./Calls";
 import { ChannelPane, ThreadPane } from "./Chat";
 import { CodePage } from "./Code";
 import { issueFromMessage } from "./format";
@@ -127,6 +127,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
   return (
     <div className="app">
       <CallBar client={client} />
+      <CallStage client={client} />
       <Ringing client={client} />
       <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
         <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
