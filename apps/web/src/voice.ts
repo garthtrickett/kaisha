@@ -14,6 +14,8 @@ export type Talk = Readonly<{
   callId: string | null;
   phase: "joining" | "on" | "reconnecting";
   isMuted: boolean;
+  /** False while the browser waits for a tap before it plays anything. */
+  canHear: boolean;
   isCameraOn: boolean;
   isSharing: boolean;
   /** The others. */
@@ -84,6 +86,10 @@ export class Voice {
     void (isMuted ? this.microphone?.mute() : this.microphone?.unmute());
   }
 
+  startSound(): void {
+    void this.room?.startAudio().catch(() => {});
+  }
+
   async setCamera(isCameraOn: boolean): Promise<void> {
     const { room } = this;
     this.patch({ isCameraOn });
@@ -105,7 +111,7 @@ export class Voice {
   async join(channelId: string): Promise<void> {
     if (this.talk?.channelId === channelId) return;
     if (this.talk) this.hangUp();
-    this.set({ channelId, callId: null, phase: "joining", isMuted: false, isCameraOn: false, isSharing: false, talkers: [], pictures: [] });
+    this.set({ channelId, callId: null, phase: "joining", isMuted: false, canHear: true, isCameraOn: false, isSharing: false, talkers: [], pictures: [] });
     const undo: (() => void)[] = [];
     this.cleanUp = undo;
     /** The user may have hung up, and even called someone else, while we waited. */
@@ -167,9 +173,10 @@ export class Voice {
     room.on(RoomEvent.TrackUnsubscribed, silence);
     undo.push(() => room.remoteParticipants.forEach((p) => p.trackPublications.forEach((t) => t.track && silence(t.track as RemoteTrack))));
     // Some browsers only play sound after a tap, and the one on "Join" can be too long ago.
-    const startSound = () => void room.startAudio().catch(() => {});
+    const startSound = () => this.startSound();
     document.addEventListener("pointerdown", startSound);
     undo.push(() => document.removeEventListener("pointerdown", startSound));
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => !isGone() && this.patch({ canHear: room.canPlaybackAudio }));
     room.on(RoomEvent.Reconnecting, () => !isGone() && this.patch({ phase: "reconnecting" }));
     room.on(RoomEvent.Reconnected, () => !isGone() && this.patch({ phase: "on" }));
     room.on(RoomEvent.Disconnected, (reason) => {

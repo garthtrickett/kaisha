@@ -10,4 +10,8 @@
     <string name="update_downloading">Downloading…</string>
     <string name="update_confirm">Android asks you to confirm.</string>
     <string name="update_failed">That didn\'t work. Check your connection and try again. Until then, the version you have keeps working.</string>
+    <string name="call_incoming">Kaisha call</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_channel">Calls</string>
 </resources>

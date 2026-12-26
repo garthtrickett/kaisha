@@ -128,7 +128,7 @@ function Workspace({ client, route }: ClientProp & { route: Route }) {
     <div className="app">
       <CallBar client={client} />
       <CallStage client={client} />
-      <Ringing client={client} />
+      <Ringing client={client} answering={route.page === "channel" && route.isAnswering ? route.channelId : null} />
       <div className={`workspace ${showThread ? "with-thread" : ""} ${route.page === "home" ? "at-home" : ""}`}>
         <Sidebar client={client} route={route} onSearch={() => setSearching(true)} onSettings={() => setSettings(true)} />
         {route.page === "inbox" ? (

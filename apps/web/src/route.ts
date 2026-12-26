@@ -1,7 +1,8 @@
 /** Where the user is, as kept in the URL hash. */
 export type Route =
   | { page: "home" }
-  | { page: "channel"; channelId: string; messageId: string | null }
+  /** With `isAnswering` the user answered a call from its notification. */
+  | { page: "channel"; channelId: string; messageId: string | null; isAnswering: boolean }
   | { page: "inbox" }
   | { page: "mail" }
   | { page: "mail-thread"; threadId: string }
@@ -18,7 +19,7 @@ export type Route =
 export function parseRoute(hash: string): Route {
   const [, page, a, b] = hash.split("/");
   if (page === "signin" && a) return { page: "signin", token: a };
-  if (page === "c" && a) return { page: "channel", channelId: a, messageId: b || null };
+  if (page === "c" && a) return { page: "channel", channelId: a, messageId: b && b !== "answer" ? b : null, isAnswering: b === "answer" };
   if (page === "i" && /^\d+$/.test(a ?? "")) return { page: "issue", number: Number(a), messageId: b || null };
   if (page === "inbox") return { page: "inbox" };
   if (page === "mail") return a ? { page: "mail-thread", threadId: a } : { page: "mail" };

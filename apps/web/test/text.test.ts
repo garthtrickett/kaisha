@@ -60,7 +60,8 @@ describe("issueFromMessage", () => {
 
 describe("routes", () => {
   it("round-trips links", () => {
-    expect(parseRoute(channelUrl("c1", "m1"))).toEqual({ page: "channel", channelId: "c1", messageId: "m1" });
+    expect(parseRoute(channelUrl("c1", "m1"))).toEqual({ page: "channel", channelId: "c1", messageId: "m1", isAnswering: false });
+    expect(parseRoute("#/c/c1/answer")).toEqual({ page: "channel", channelId: "c1", messageId: null, isAnswering: true }); // from a notification
     expect(parseRoute(issueUrl(12))).toEqual({ page: "issue", number: 12, messageId: null });
     expect(parseRoute(companyUrl("a1"))).toEqual({ page: "customers", companyId: "a1" });
     expect(parseRoute("#/i/x")).toEqual({ page: "home" });

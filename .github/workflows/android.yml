@@ -43,9 +43,16 @@ jobs:
   open:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ring, answer]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           name: kaisha-apk
@@ -59,7 +66,15 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: bash apps/android/opens.sh kaisha.apk
+          script: |
+            bash apps/android/opens.sh kaisha.apk
+            node apps/android/rings.mjs ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.part }}
+          path: screens
+          retention-days: 7
 
   publish:
     if: github.ref == 'refs/heads/main'

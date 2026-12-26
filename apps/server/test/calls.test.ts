@@ -71,7 +71,7 @@ describe("calls", () => {
   it("ring the other person, and are over for both when one hangs up", async () => {
     const { a, b, idOf, dm, join, leave, calls, said, rooms, notified, pass, frames } = await team();
     const { call } = await join(a, "alice", dm);
-    expect(notified).toEqual([{ to: [idOf("bob")], notification: { title: "alice", body: STARTED, url: `/#/c/${dm}`, tag: dm, isUrgent: true } }]);
+    expect(notified).toEqual([{ to: [idOf("bob")], notification: { title: "alice", body: STARTED, url: `/#/c/${dm}`, tag: `call:${dm}`, call: { id: call.id, state: "ringing" } } }]);
     await join(b, "bob", dm);
     await pass(RING_MS + 65_000);
     expect(await calls(a)).toHaveLength(1);
@@ -83,7 +83,8 @@ describe("calls", () => {
     expect(frames.at(-1)).toMatchObject({ event: { type: "call.changed", call: { id: call.id, present: [] } } });
     expect(rooms.has(call.id)).toBe(false);
     expect(await said(a, dm)).toEqual(["📞 Call, 2 min"]);
-    expect(notified).toHaveLength(1);
+    // Bob's other devices stop ringing once, when he answers.
+    expect(notified.slice(1)).toMatchObject([{ to: [idOf("bob")], notification: { tag: `call:${dm}`, call: { id: call.id, state: "over" } } }]);
   });
 
   it("are missed when nobody answers, when they're declined and when the caller gives up", async () => {
@@ -91,16 +92,21 @@ describe("calls", () => {
     await join(a, "alice", dm);
     await pass(RING_MS);
     expect(await calls(b)).toEqual([]);
-    expect(notified.map((n) => [n.to, n.notification.body, !!n.notification.isUrgent])).toEqual([
-      [[idOf("bob")], STARTED, true],
-      [[idOf("bob")], MISSED, false],
-    ]);
+    const heard = () => notified.splice(0).filter((n) => n.to.length).map((n) => [n.to, n.notification.body, n.notification.call?.state]);
+    const missed = [
+      [[idOf("bob")], STARTED, "ringing"],
+      [[idOf("bob")], MISSED, "over"],
+      [[idOf("bob")], MISSED, undefined], // this one stays
+    ];
+    expect(heard()).toEqual(missed);
     const { inbox } = await snapshot(b);
     expect(inbox.items).toMatchObject([{ state: "unread", cause: { reason: "dm" } }]);
     expect(inbox.messages.map((m) => m.body)).toEqual([MISSED]);
 
     await leave(b, (await join(a, "alice", dm)).call.id);
+    expect(heard()).toEqual(missed.slice(0, 2)); // Bob knows he declined
     await leave(a, (await join(a, "alice", dm)).call.id);
+    expect(heard()).toEqual(missed);
     expect(await calls(a)).toEqual([]);
     expect(await said(b, dm)).toEqual([MISSED, MISSED, MISSED]);
   });

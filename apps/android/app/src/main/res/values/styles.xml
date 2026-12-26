@@ -5,4 +5,9 @@
         <item name="android:windowLightStatusBar">@bool/is_light</item>
         <item name="android:windowLightNavigationBar">@bool/is_light</item>
     </style>
+    <style name="Ring" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#17171A</item>
+        <item name="android:navigationBarColor">#17171A</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>
