@@ -50,7 +50,12 @@ async function tap(text) {
   shell("input", "tap", String((+x1 + +x2) / 2), String((+y1 + +y2) / 2));
 }
 
+// Without Chrome's welcome screens, which would be in the way.
+shell("am", "set-debug-app", "--persistent", "com.android.chrome");
+shell("echo '_ --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line");
+shell("am", "force-stop", "com.android.chrome");
 shell("pm", "grant", "work.kaisha.app", "android.permission.POST_NOTIFICATIONS");
+shell("am", "start", "-W", "-n", "work.kaisha.app/.LauncherActivity");
 adb("forward", "tcp:9333", "localabstract:chrome_devtools_remote");
 await until("the page is there", () => inPage("navigator.serviceWorker.ready.then(() => true)").catch(() => null), 40);
 await until("the site may notify", async () => (await inPage("Notification.requestPermission()")) === "granted", 30);
