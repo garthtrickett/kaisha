@@ -1,10 +1,10 @@
 /** Calling: the button in a conversation, who's in its call, someone ringing, and the bar for the call you're in. */
 import { channelTitle, selectCall, selectCanCall, selectRinging, type KaishaClient, type State } from "@kaisha/client";
 import type { Channel } from "@kaisha/protocol";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { channelUrl } from "./route";
 import { useSelector } from "./useSelector";
-import { ring, type Talk, type Voice } from "./voice";
+import { canShare, ring, type Picture, type Talk, type Voice } from "./voice";
 
 const VoiceContext = createContext<Voice | null>(null);
 export const VoiceProvider = VoiceContext.Provider;
@@ -109,13 +109,69 @@ export function CallBar({ client }: { client: KaishaClient }) {
               </span>
             ))}
       </span>
-      <button aria-pressed={talk.isMuted} className={`mute ${talk.isMuted ? "on" : ""}`} onClick={() => voice.setMuted(!talk.isMuted)}>
-        {talk.isMuted ? "Unmute" : "Mute"}
-      </button>
+      <Switch label={talk.isMuted ? "Unmute" : "Mute"} isOn={!talk.isMuted} onClick={() => voice.setMuted(!talk.isMuted)}>
+        <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" />
+        <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
+      </Switch>
+      <Switch label={talk.isCameraOn ? "Turn camera off" : "Turn camera on"} isOn={talk.isCameraOn} disabled={talk.phase !== "on"} onClick={() => void voice.setCamera(!talk.isCameraOn)}>
+        <rect x="1.5" y="4" width="9" height="8" rx="1.5" />
+        <path d="M10.5 7.2l4-2.2v6l-4-2.2" />
+      </Switch>
+      {canShare() && (
+        <button className={`share ${talk.isSharing ? "on" : ""}`} disabled={talk.phase !== "on"} onClick={() => void voice.setSharing(!talk.isSharing)}>
+          {talk.isSharing ? "Stop sharing" : "Share screen"}
+        </button>
+      )}
       <button className="hang-up" onClick={() => voice.hangUp()}>
         {isDirect ? "Hang up" : "Leave"}
       </button>
     </div>
+  );
+}
+
+/** Crossed out while it's off. */
+function Switch({ label, isOn, disabled, onClick, children }: { label: string; isOn: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className={`switch ${isOn ? "" : "off"}`} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {children}
+        {!isOn && <path d="M2 1.5l12 13" />}
+      </svg>
+    </button>
+  );
+}
+
+/** Cameras and screens, on every page. It can take over the window, which phones and shared screens need. */
+export function CallStage({ client }: { client: KaishaClient }) {
+  const pictures = useTalk()?.pictures ?? [];
+  const users = useSelector(client, (s) => s.users);
+  const [isLarge, setIsLarge] = useState(false);
+  if (!pictures.length) return null;
+  const hasScreen = pictures[0]!.kind === "screen";
+  return (
+    <div className={`call-stage ${isLarge ? "large" : ""} ${hasScreen ? "with-screen" : ""}`}>
+      {pictures.map((p) => (
+        <Tile key={p.key} picture={p} name={p.isMine ? "You" : (users[p.userId]?.name ?? "Someone")} />
+      ))}
+      <button className="resize" onClick={() => setIsLarge(!isLarge)}>
+        {isLarge ? "Smaller" : "Bigger"}
+      </button>
+    </div>
+  );
+}
+
+function Tile({ picture: { track, kind, isMine }, name }: { picture: Picture; name: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = video.current!;
+    track.attach(el);
+    return () => void track.detach(el);
+  }, [track]);
+  return (
+    <figure className={`tile ${kind} ${isMine && kind === "camera" ? "mirrored" : ""}`}>
+      <video ref={video} autoPlay playsInline muted />
+      <figcaption>{kind === "screen" ? (isMine ? "Your screen" : `${name}'s screen`) : name}</figcaption>
+    </figure>
   );
 }
 

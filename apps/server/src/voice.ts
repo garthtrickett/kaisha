@@ -1,4 +1,4 @@
-/** The audio of calls, which LiveKit carries. It knows who is in which room; `calls.ts` decides what that means. */
+/** The sound and pictures of calls, which LiveKit carries. It knows who is in which room; `calls.ts` decides what that means. */
 import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 
 export interface Voice {
@@ -31,7 +31,7 @@ export function liveKit(opts: { url: string; api: string; key: string; secret: s
       await rooms.createRoom({ name: callId, emptyTimeout: 60, departureTimeout: 30 });
       // It's only for connecting now. LiveKit renews it for whoever is in.
       const token = new AccessToken(opts.key, opts.secret, { identity: userId, ttl: "1m" });
-      token.addGrant({ roomJoin: true, room: callId, canPublishSources: [TrackSource.MICROPHONE], canPublishData: false });
+      token.addGrant({ roomJoin: true, room: callId, canPublishSources: [TrackSource.MICROPHONE, TrackSource.CAMERA, TrackSource.SCREEN_SHARE, TrackSource.SCREEN_SHARE_AUDIO], canPublishData: false });
       return token.toJwt();
     },
     present: async (callId) => (await ifThere(rooms.listParticipants(callId), [])).map((p) => p.identity),

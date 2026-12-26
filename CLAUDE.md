@@ -142,13 +142,14 @@ is; nobody else sees the switch. It waits 10 seconds and stays quiet if the mess
 ## Calls
 
 `calls.ts` lets people talk in a channel or direct conversation, which has one call at a time. LiveKit
-carries the sound (`voice.ts` on the server, another in `apps/web`), on our own server.
+carries the sound and pictures (`voice.ts` on the server, another in `apps/web`), on our own server.
 
 - **LiveKit knows who is there, we decide what it means.** While a call is on we ask it every 2 seconds.
   Someone whose connection drops gets 20 seconds to come back. Calls go on while Kaisha restarts.
 - **A call is also a message**, which says it started and later how long it was, or that it was missed.
   So the inbox, notifications and alerts need nothing of their own for calls.
 - Direct calls ring for a minute, and end for both when one hangs up. Channels don't ring.
+- Cameras and screens show in `CallStage`, above whatever page you're on. Phones' browsers can't share a screen.
 - LiveKit makes no rooms by itself, a token works for a minute, and nginx only passes on `/livekit/rtc`.
 - It runs once `~/.config/kaisha/livekit.env` exists, and a deploy only restarts it if its setup
   changed. Without `KAISHA_LIVEKIT_*`, as in `npm run dev`, nobody can be called. Tests pass `setup({ voice })`.
