@@ -148,7 +148,9 @@ carries the sound and pictures (`voice.ts` on the server, another in `apps/web`)
   Someone whose connection drops gets 20 seconds to come back. Calls go on while Kaisha restarts.
 - **A call is also a message**, which says it started and later how long it was, or that it was missed.
   So the inbox, notifications and alerts need nothing of their own for calls.
-- Direct calls ring for a minute, and end for both when one hangs up. Channels don't ring.
+- Direct calls ring for a minute, and end for both when one hangs up. Channels don't ring. A call has its
+  own notification, which goes away on every device once it's answered, declined or over.
+- `#/c/<id>/answer` turns on the microphone, but only if someone is calling there right now.
 - Cameras and screens show in `CallStage`, above whatever page you're on. Phones' browsers can't share a screen.
 - LiveKit makes no rooms by itself, a token works for a minute, and nginx only passes on `/livekit/rtc`.
 - It runs once `~/.config/kaisha/livekit.env` exists, and a deploy only restarts it if its setup
@@ -194,6 +196,10 @@ notifications, and changes with every deploy. Only touch it for what a web page 
 - Landing a change to it builds `kaisha.apk`, opens it on an emulator, and puts it on the `android-apk` release. The site
   sees which version it's in (`apps/web/src/android.ts`) and offers the newer one, which
   `UpdateActivity` downloads and hands to Android.
+- **It rings for calls.** The browser hands it the site's notifications (`NotificationService`), and one
+  with a tag like `call:<channel>` and the buttons Answer and Decline becomes an incoming call. So keep
+  `sw.js`, `calls.ts` and `IncomingCall.java` in step: phones update the app later than the site.
+  `rings.mjs` checks it on the emulator.
 - **It must always be signed with the same key**, in `~/.config/kaisha/android` and the
   repository's secrets. Otherwise phones refuse the update, and `assetlinks.json` no longer
   matches, which brings back the address bar.

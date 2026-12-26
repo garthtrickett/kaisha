@@ -9,15 +9,26 @@ const shell = (...args) => adb("shell", ...args);
 mkdirSync("screens", { recursive: true });
 const picture = (name) => writeFileSync(`screens/${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 64e6 }));
 
+const failures = [];
+const lines = (text, pattern) => text.split("\n").filter((l) => pattern.test(l)).slice(-40).map((l) => l.slice(0, 300)).join("\n");
+/** What the phone made of it. */
+function explain() {
+  console.error(lines(shell("dumpsys", "notification", "--noredact"), /NotificationRecord\(.*(kaisha|chrome)|fullScreenIntent=P|flags=.*INSISTENT/));
+  console.error(lines(shell("dumpsys", "activity", "activities"), /topResumedActivity|mLastPausedActivity/));
+  console.error(lines(shell("dumpsys", "power"), /mWakefulness=/));
+  console.error(lines(shell("cmd", "appops", "get", "work.kaisha.app"), /FULL_SCREEN|POST_NOTIF/));
+  console.error(lines(adb("logcat", "-d", "-t", "3000"), /AndroidRuntime|kaisha|TrustedWeb|TWAClient|OriginVerifier|fullscreen|FullScreen|Full screen/i));
+}
+
 async function until(what, check, seconds = 20) {
   for (const end = Date.now() + seconds * 1000; ; await sleep(500)) {
     const found = await check();
     if (found) return console.log(`ok   ${what}`), found;
     if (Date.now() < end) continue;
-    picture("failed");
+    failures.push(what);
+    picture(`failed-${failures.length}`);
     console.error(`FAIL ${what}`);
-    console.error(adb("logcat", "-d", "-t", "300", "AndroidRuntime:E", "NotificationManager:W", "NotificationService:W", "ActivityTaskManager:W", "cr_TWAClient:V", "kaisha-call:V", "*:S"));
-    process.exit(1);
+    return explain(), null;
   }
 }
 
@@ -43,10 +54,12 @@ const call = (who) =>
 const isOnTop = (activity) => shell("dumpsys", "activity", "activities").includes(`topResumedActivity=ActivityRecord`) && new RegExp(`topResumedActivity=.*${activity}`).test(shell("dumpsys", "activity", "activities"));
 const isRinging = () => /NotificationRecord\(.*pkg=work\.kaisha\.app[^\n]*channel=calls/.test(shell("dumpsys", "notification", "--noredact"));
 async function tap(text) {
-  const [, x1, y1, x2, y2] = await until(`there's a button "${text}"`, () => {
+  const found = await until(`there's a button "${text}"`, () => {
     shell("uiautomator", "dump", "/sdcard/ui.xml");
     return new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(shell("cat", "/sdcard/ui.xml"));
   });
+  if (!found) return;
+  const [, x1, y1, x2, y2] = found;
   shell("input", "tap", String((+x1 + +x2) / 2), String((+y1 + +y2) / 2));
 }
 
@@ -59,16 +72,6 @@ shell("am", "start", "-W", "-n", "work.kaisha.app/.LauncherActivity");
 adb("forward", "tcp:9333", "localabstract:chrome_devtools_remote");
 await until("the page is there", () => inPage("navigator.serviceWorker.ready.then(() => true)").catch(() => null), 40);
 await until("the site may notify", async () => (await inPage("Notification.requestPermission()")) === "granted", 30);
-
-shell("input", "keyevent", "KEYCODE_SLEEP");
-await sleep(2000);
-await call("Ana");
-await until("a locked phone shows who's calling", () => isOnTop("RingActivity"));
-await until("it rings", isRinging);
-await sleep(1000);
-picture("locked");
-await tap("Decline");
-await until("declining stops it", () => !isRinging() && !isOnTop("RingActivity"));
 
 shell("input", "keyevent", "KEYCODE_WAKEUP");
 shell("wm", "dismiss-keyguard");
@@ -83,6 +86,16 @@ await until("it stops when it's answered elsewhere", () => !isRinging());
 
 shell("input", "keyevent", "KEYCODE_SLEEP");
 await sleep(2000);
+await call("Ana");
+await until("a locked phone shows who's calling", () => isOnTop("RingActivity"));
+await until("it rings", isRinging);
+await sleep(1000);
+picture("locked");
+await tap("Decline");
+await until("declining stops it", () => !isRinging() && !isOnTop("RingActivity"));
+
+shell("input", "keyevent", "KEYCODE_SLEEP");
+await sleep(2000);
 await call("Cat");
 await until("it rings again", () => isOnTop("RingActivity"));
 await tap("Answer");
@@ -91,3 +104,8 @@ await until("in that conversation", async () => (await (await fetch("http://127.
 await until("and stops the ringing", () => !isRinging());
 await sleep(2000);
 picture("answered");
+
+if (failures.length) {
+  console.error(`${failures.length} failed`);
+  process.exit(1);
+}
