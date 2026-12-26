@@ -93,15 +93,25 @@ export function createCalls(deps: CallDeps) {
     return call;
   }
 
+  /** Calls have a notification of their own, so nothing else said there replaces one that's ringing. */
+  const tagOf = (channel: StoredChannel) => `call:${channel.id}`;
+
+  /** Stops the ringing on every device of whoever was called. */
+  function stopRinging(call: Call, channel: StoredChannel, body: string): void {
+    const called = channel.watchers.filter((id) => id !== call.startedBy);
+    notify(called, { title: getUser(db, call.startedBy)!.name, body, url: `/#/c/${channel.id}`, tag: tagOf(channel), call: { id: call.id, state: "over" } });
+  }
+
   function start(id: string, channel: StoredChannel, userId: string): Stored {
     const isDirect = channel.kind === "dm";
-    const message = postMessage(deps, channel, getUser(db, userId)!, { body: STARTED, clientId: `call:${id}`, isUrgent: isDirect });
+    const message = postMessage(deps, channel, getUser(db, userId)!, { body: STARTED, clientId: `call:${id}`, ...(isDirect && { notifyAs: { tag: tagOf(channel), call: { id, state: "ringing" } } }) });
     return change(id, channel, () =>
       db.prepare("INSERT INTO calls (id, channel_id, message_id, started_by, started_at) VALUES (?, ?, ?, ?, ?)").run(id, channel.id, message.id, userId, message.createdAt),
     );
   }
 
-  function end(call: Stored): void {
+  /** `by` is whoever hung up, if someone did. */
+  function end(call: Stored, by?: string): void {
     const channel = audienceOf(call);
     const now = Date.now();
     const isDirect = channel.kind === "dm";
@@ -113,8 +123,10 @@ export function createCalls(deps: CallDeps) {
     change(call.id, channel, () => db.prepare("UPDATE calls SET ended_at = ?, present = '[]', version = version + 1 WHERE id = ?").run(now, call.id));
     awaited.delete(call.id);
     if (body === MISSED) {
-      // In place of the notification that it's ringing.
-      notify(channel.watchers.filter((id) => id !== call.startedBy), { title: getUser(db, call.startedBy)!.name, body, url: `/#/c/${channel.id}`, tag: channel.id });
+      stopRinging(call, channel, body);
+      // Whoever turned it down knows.
+      const missedBy = channel.watchers.filter((id) => id !== call.startedBy && id !== by);
+      notify(missedBy, { title: getUser(db, call.startedBy)!.name, body, url: `/#/c/${channel.id}`, tag: channel.id });
     }
     voice?.end(call.id).catch((err: unknown) => console.error("Could not close a call's room:", err));
   }
@@ -134,6 +146,7 @@ export function createCalls(deps: CallDeps) {
         db.prepare("UPDATE calls SET present = ?, joined = ?, version = version + 1 WHERE id = ?").run(JSON.stringify(next.present), JSON.stringify(next.joined), callId),
       );
     }
+    if (audienceOf(call).kind === "dm" && call.joined.length < 2 && next.joined.length > 1) stopRinging(call, audienceOf(call), "Answered");
     const here = [...present, ...[...(waiting ?? [])].filter(([, until]) => until > now).map(([id]) => id)];
     if (isOver(next, here, audienceOf(call).kind === "dm", now)) end(next);
   }
@@ -205,7 +218,7 @@ export function createCalls(deps: CallDeps) {
       if (channel.kind !== "dm") await voice?.remove(found.id, me).catch((err: unknown) => console.error("Could not take someone out of a call:", err));
       const call = getCall(db, found.id)!;
       if (call.endedAt !== null) return c.json({ ok: true });
-      if (channel.kind === "dm") end(call);
+      if (channel.kind === "dm") end(call, me);
       else settle(call.id, call.present.filter((id) => id !== me), me);
       return c.json({ ok: true });
     });

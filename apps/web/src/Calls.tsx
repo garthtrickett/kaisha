@@ -2,6 +2,7 @@
 import { channelTitle, selectCall, selectCanCall, selectRinging, type KaishaClient, type State } from "@kaisha/client";
 import type { Channel } from "@kaisha/protocol";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { installedVersion } from "./android";
 import { channelUrl } from "./route";
 import { useSelector } from "./useSelector";
 import { canShare, ring, type Picture, type Talk, type Voice } from "./voice";
@@ -109,6 +110,11 @@ export function CallBar({ client }: { client: KaishaClient }) {
               </span>
             ))}
       </span>
+      {!talk.canHear && (
+        <button className="share on" onClick={() => voice.startSound()}>
+          Turn on sound
+        </button>
+      )}
       <Switch label={talk.isMuted ? "Unmute" : "Mute"} isOn={!talk.isMuted} onClick={() => voice.setMuted(!talk.isMuted)}>
         <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" />
         <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
@@ -175,16 +181,31 @@ function Tile({ picture: { track, kind, isMine }, name }: { picture: Picture; na
   );
 }
 
+const onVisibility = (changed: () => void) => {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+};
+
 /** Someone calling the user directly. */
-export function Ringing({ client }: { client: KaishaClient }) {
+export function Ringing({ client, answering }: { client: KaishaClient; answering: string | null }) {
   const voice = useVoice();
   const talk = useTalk();
   const [handled, setHandled] = useState<string | null>(null);
   const call = useSelector(client, selectRinging);
   const who = useSelector(client, (s) => (call ? nameOf(s, call.startedBy) : ""));
   const isRinging = call !== null && call.id !== handled && call.channelId !== talk?.channelId;
-  useEffect(() => (isRinging ? ring("incoming") : undefined), [isRinging]);
-  if (!isRinging) return null;
+  // In the background of the Android app, the phone itself does the ringing.
+  const isAudible = useSyncExternalStore(onVisibility, () => !document.hidden || !installedVersion());
+  useEffect(() => (isRinging && isAudible && !answering ? ring("incoming") : undefined), [isRinging, isAudible, answering]);
+  // Only a call that's ringing: a link to this address must not turn on anyone's microphone.
+  const isAnswered = isRinging && answering === call.channelId;
+  const isLoaded = useSelector(client, (s) => s.status === "online");
+  useEffect(() => {
+    if (!answering || !isLoaded) return;
+    if (isAnswered) void voice.join(answering);
+    location.replace(channelUrl(answering));
+  }, [answering, isAnswered, isLoaded, voice]);
+  if (!isRinging || isAnswered) return null;
   const answer = () => {
     location.hash = channelUrl(call.channelId);
     void voice.join(call.channelId);

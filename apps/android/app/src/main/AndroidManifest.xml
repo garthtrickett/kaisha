@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
@@ -62,8 +64,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Someone is calling. Only our own notification opens it. -->
+        <activity
+            android:name=".RingActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Ring" />
+        <receiver android:name=".IncomingCall$DeclineReceiver" android:exported="false" />
+
         <!-- Shows the site's notifications as this app's own. -->
-        <service android:name="com.google.androidbrowserhelper.trusted.DelegationService" android:exported="true">
+        <service android:name=".NotificationService" android:exported="true">
             <meta-data android:name="android.support.customtabs.trusted.SMALL_ICON" android:resource="@drawable/ic_notification" />
             <intent-filter>
                 <action android:name="android.support.customtabs.trusted.TRUSTED_WEB_ACTIVITY_SERVICE" />

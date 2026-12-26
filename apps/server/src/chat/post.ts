@@ -24,13 +24,13 @@ export type NewMessage = Readonly<{
   clientId: string;
   parent?: Message | null;
   attachmentIds?: readonly string[];
-  /** Someone is waiting for them right now. */
-  isUrgent?: boolean;
+  /** Said differently on phones, for a call that's ringing. */
+  notifyAs?: Partial<Notification>;
 }>;
 
 /** Whether the author may post it there has been checked by now. */
 export function postMessage({ db, live, notify, onMessage }: PostDeps, channel: StoredChannel, author: User, input: NewMessage): Message {
-  const { body, clientId, parent = null, attachmentIds = [], isUrgent = false } = input;
+  const { body, clientId, parent = null, attachmentIds = [], notifyAs } = input;
   const id = newId();
   const mentions = mentionedUserIds(body, activeUsers(db)).filter((u) => !channel.members || channel.members.includes(u));
   const threadUserIds = parent ? [parent.authorId, ...replies(db, parent.id).map((r) => r.authorId)] : [];
@@ -52,7 +52,7 @@ export function postMessage({ db, live, notify, onMessage }: PostDeps, channel: 
   // The parent's reply count changed; `message` is already stored, so this only announces it.
   if (parent) changeMessage(db, live, channel, parent.id, () => {});
 
-  const notification: Notification = { ...notificationFor(message, author.name, channel, (text) => withNames(db, text)), ...(isUrgent && { isUrgent }) };
+  const notification: Notification = { ...notificationFor(message, author.name, channel, (text) => withNames(db, text)), ...notifyAs };
   notify(targets, notification);
   onMessage(message, notification, targets);
   return message;

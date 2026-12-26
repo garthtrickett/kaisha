@@ -1,0 +1,88 @@
+// Checks on the connected emulator that a call rings, once opens.sh has put the site on screen. The
+// browser really hands the app a notification here: the page shows the one that sw.js would.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 64e6 });
+const shell = (...args) => adb("shell", ...args);
+mkdirSync("screens", { recursive: true });
+const picture = (name) => writeFileSync(`screens/${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 64e6 }));
+
+async function until(what, check, seconds = 20) {
+  for (const end = Date.now() + seconds * 1000; ; await sleep(500)) {
+    const found = await check();
+    if (found) return console.log(`ok   ${what}`), found;
+    if (Date.now() < end) continue;
+    picture("failed");
+    console.error(`FAIL ${what}`);
+    console.error(adb("logcat", "-d", "-t", "300", "AndroidRuntime:E", "NotificationManager:W", "NotificationService:W", "ActivityTaskManager:W", "cr_TWAClient:V", "kaisha-call:V", "*:S"));
+    process.exit(1);
+  }
+}
+
+/** Runs something in the page. */
+async function inPage(expression) {
+  const pages = await (await fetch("http://127.0.0.1:9333/json")).json();
+  const page = pages.find((p) => p.type === "page" && p.url.startsWith("https://kaisha.work/"));
+  if (!page) return null;
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => ((socket.onopen = resolve), (socket.onerror = reject)));
+  const answer = new Promise((resolve) => (socket.onmessage = (e) => resolve(JSON.parse(e.data))));
+  socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true, userGesture: true } }));
+  const { result } = await answer;
+  socket.close();
+  if (result?.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+  return result?.result?.value;
+}
+const call = (who) =>
+  inPage(`navigator.serviceWorker.ready.then((r) => r.showNotification(${JSON.stringify(who)}, {
+    body: "📞 Started a call", tag: "call:abc123", data: { url: "/#/c/abc123", callId: "none" }, requireInteraction: true,
+    actions: [{ action: "answer", title: "Answer" }, { action: "decline", title: "Decline" }] })).then(() => "shown")`);
+
+const isOnTop = (activity) => shell("dumpsys", "activity", "activities").includes(`topResumedActivity=ActivityRecord`) && new RegExp(`topResumedActivity=.*${activity}`).test(shell("dumpsys", "activity", "activities"));
+const isRinging = () => /NotificationRecord\(.*pkg=work\.kaisha\.app[^\n]*channel=calls/.test(shell("dumpsys", "notification", "--noredact"));
+async function tap(text) {
+  const [, x1, y1, x2, y2] = await until(`there's a button "${text}"`, () => {
+    shell("uiautomator", "dump", "/sdcard/ui.xml");
+    return new RegExp(`text="${text}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(shell("cat", "/sdcard/ui.xml"));
+  });
+  shell("input", "tap", String((+x1 + +x2) / 2), String((+y1 + +y2) / 2));
+}
+
+shell("pm", "grant", "work.kaisha.app", "android.permission.POST_NOTIFICATIONS");
+adb("forward", "tcp:9333", "localabstract:chrome_devtools_remote");
+await until("the page is there", () => inPage("navigator.serviceWorker.ready.then(() => true)").catch(() => null), 40);
+await until("the site may notify", async () => (await inPage("Notification.requestPermission()")) === "granted", 30);
+
+shell("input", "keyevent", "KEYCODE_SLEEP");
+await sleep(2000);
+await call("Ana");
+await until("a locked phone shows who's calling", () => isOnTop("RingActivity"));
+await until("it rings", isRinging);
+await sleep(1000);
+picture("locked");
+await tap("Decline");
+await until("declining stops it", () => !isRinging() && !isOnTop("RingActivity"));
+
+shell("input", "keyevent", "KEYCODE_WAKEUP");
+shell("wm", "dismiss-keyguard");
+shell("input", "keyevent", "KEYCODE_HOME");
+await sleep(1500);
+await call("Ben");
+await until("it rings over another app", isRinging);
+await sleep(1000);
+picture("in-use");
+await inPage(`navigator.serviceWorker.ready.then((r) => r.getNotifications({ tag: "call:abc123" })).then((all) => all.forEach((n) => n.close()))`);
+await until("it stops when it's answered elsewhere", () => !isRinging());
+
+shell("input", "keyevent", "KEYCODE_SLEEP");
+await sleep(2000);
+await call("Cat");
+await until("it rings again", () => isOnTop("RingActivity"));
+await tap("Answer");
+await until("answering opens the site", () => isOnTop("com.android.chrome"));
+await until("in that conversation", async () => (await (await fetch("http://127.0.0.1:9333/json")).json()).some((p) => p.url.includes("#/c/abc123")));
+await until("and stops the ringing", () => !isRinging());
+await sleep(2000);
+picture("answered");
